@@ -30,6 +30,8 @@ export interface PegawaiSafe {
   tanggalNonAktif?: string;
   status: string;
   missingId: boolean;
+  missingPhone?: boolean;
+  duplicatePhone?: boolean;
   duplicateName: boolean;
   hasPin?: boolean;
   pinCreatedAt?: string;

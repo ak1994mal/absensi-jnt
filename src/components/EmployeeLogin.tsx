@@ -7,13 +7,15 @@ import {
   Fingerprint,
   KeyRound,
   Lock,
+  Phone,
   ShieldCheck,
-  Sparkles,
-  User
+  Sparkles
 } from 'lucide-react';
 import {
   employeeLoginApi,
   getLastBiometricHint,
+  normalizeClientPhone,
+  sanitizePhoneInput,
   saveLastBiometricHint
 } from '../api';
 import { EmployeeSession } from '../types/attendance';
@@ -31,7 +33,10 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
   const webAuthnSupported = typeof window !== 'undefined' && browserSupportsWebAuthn();
   const [cameraSupported, setCameraSupported] = useState(false);
 
-  const [identifier, setIdentifier] = useState(() => initialHint?.identifier || '');
+  const [nomorHP, setNomorHP] = useState(() => {
+    const hinted = initialHint?.nomorHP || initialHint?.identifier || '';
+    return normalizeClientPhone(hinted) || '';
+  });
   const [authTab, setAuthTab] = useState<'biometric' | 'pin'>(webAuthnSupported ? 'biometric' : 'pin');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -54,13 +59,13 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
   }, []);
 
   const anyBiometricAvailable = webAuthnSupported || cameraSupported;
-  const cleanIdLower = identifier.trim().toLowerCase();
+  const normalizedPhone = normalizeClientPhone(nomorHP) || '';
+  const hintedPhone = normalizeClientPhone(initialHint?.nomorHP || initialHint?.identifier || '') || '';
   const matchesHint =
     !!initialHint &&
-    cleanIdLower.length > 0 &&
-    (cleanIdLower === (initialHint.identifier || '').toLowerCase() ||
-      cleanIdLower === (initialHint.idPegawai || '').toLowerCase() ||
-      cleanIdLower === (initialHint.nama || '').toLowerCase()) &&
+    normalizedPhone.length > 0 &&
+    hintedPhone.length > 0 &&
+    normalizedPhone === hintedPhone &&
     (initialHint.hasWebAuthn || initialHint.hasFace);
 
   const handlePinChange = (val: string) => {
@@ -79,11 +84,16 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
     setError('');
     setFallbackNotice('');
 
-    const cleanId = identifier.trim();
+    const rawDigits = sanitizePhoneInput(nomorHP);
+    const normPhone = normalizeClientPhone(rawDigits);
     const cleanPin = pin.trim();
 
-    if (!cleanId) {
-      setError('Masukkan Nama Lengkap atau ID Pegawai Anda.');
+    if (!rawDigits) {
+      setError('Masukkan Nomor HP Anda terlebih dahulu.');
+      return;
+    }
+    if (!normPhone) {
+      setError('Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx (10–14 digit).');
       return;
     }
     if (!/^\d{4,6}$/.test(cleanPin)) {
@@ -97,11 +107,12 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
 
     setLoading(true);
     try {
-      const res = await employeeLoginApi(cleanId, cleanPin);
+      const res = await employeeLoginApi(normPhone, cleanPin);
       if (res?.status === 'success' && res?.employeeToken) {
         if (res.hasWebAuthn || res.hasFaceDescriptor) {
           saveLastBiometricHint({
-            identifier: res.idPegawai || res.nama || cleanId,
+            identifier: normPhone,
+            nomorHP: normPhone,
             nama: res.nama,
             idPegawai: res.idPegawai,
             hasWebAuthn: !!res.hasWebAuthn,
@@ -122,7 +133,7 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
         });
         setPin('');
       } else {
-        setError(res?.message || 'Nama / ID Pegawai atau PIN tidak valid.');
+        setError(res?.message || 'Nomor HP dan PIN tidak cocok.');
       }
     } catch (err: any) {
       setError(err?.message || 'Gagal menghubungi server untuk login pegawai.');
@@ -139,33 +150,35 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
         </div>
         <h1 className="text-lg font-bold tracking-wide">ABSENSI J&amp;T</h1>
         <p className="text-xs text-red-100 mt-0.5">
-          Masuk dengan Biometric (Sidik Jari / Wajah) atau PIN absensi
+          Masuk dengan Nomor HP menggunakan Biometric atau PIN absensi
         </p>
       </div>
 
       <div className="p-6 space-y-4">
         <div>
-          <label htmlFor="emp-identifier" className="block text-sm font-semibold text-neutral-700 mb-1.5">
-            Nama Lengkap atau ID Pegawai
+          <label htmlFor="emp-phone" className="block text-sm font-semibold text-neutral-700 mb-1.5">
+            Nomor HP
           </label>
           <div className="relative">
-            <User className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Phone className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              id="emp-identifier"
-              type="text"
-              value={identifier}
+              id="emp-phone"
+              type="tel"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={nomorHP}
               onChange={(e) => {
-                setIdentifier(e.target.value);
+                setNomorHP(sanitizePhoneInput(e.target.value));
                 setError('');
               }}
-              placeholder="Contoh: Rahma Putri atau JT0101008"
-              autoComplete="username"
+              placeholder="Nomor HP (contoh: 08123456789)"
+              autoComplete="tel-national"
               disabled={loading}
-              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-sm text-neutral-900 focus:ring-2 focus:ring-[#cc0000] focus:border-[#cc0000] focus:bg-white outline-none transition"
+              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-neutral-50 border border-neutral-300 rounded-xl text-sm font-mono tracking-wide text-neutral-900 focus:ring-2 focus:ring-[#cc0000] focus:border-[#cc0000] focus:bg-white outline-none transition"
             />
           </div>
           <p className="text-[11px] text-neutral-500 mt-1">
-            Saran: gunakan ID Pegawai Anda.
+            Masukkan nomor HP yang terdaftar di data pegawai (contoh: 08123456789).
           </p>
         </div>
 
@@ -178,7 +191,7 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
               setAuthTab('biometric');
               setError('');
             }}
-            className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               authTab === 'biometric'
                 ? 'bg-white text-[#cc0000] shadow-sm border border-neutral-200'
                 : 'text-neutral-600 hover:text-neutral-900'
@@ -193,7 +206,7 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
               setAuthTab('pin');
               setError('');
             }}
-            className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               authTab === 'pin'
                 ? 'bg-white text-[#cc0000] shadow-sm border border-neutral-200'
                 : 'text-neutral-600 hover:text-neutral-900'
@@ -210,14 +223,14 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
               <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900">
                 <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="font-medium">
-                  Biometric terdeteksi untuk akun Anda — tap untuk login cepat.
+                  Biometric terdeteksi untuk nomor HP ini — tap untuk login cepat.
                 </span>
               </div>
             )}
 
             {webAuthnSupported && (
               <BiometricLogin
-                identifier={identifier}
+                nomorHP={nomorHP}
                 gasUrlConfigured={gasUrlConfigured}
                 highlighted={matchesHint ? !!initialHint?.hasWebAuthn : true}
                 onLoginSuccess={onLoginSuccess}
@@ -227,7 +240,7 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
 
             {cameraSupported && (
               <FaceLogin
-                identifier={identifier}
+                nomorHP={nomorHP}
                 gasUrlConfigured={gasUrlConfigured}
                 onLoginSuccess={onLoginSuccess}
                 onFallbackToPin={handleFallbackToPin}
@@ -310,10 +323,9 @@ export default function EmployeeLogin({ gasUrlConfigured, onLoginSuccess }: Empl
         )}
 
         <div className="pt-2 border-t border-neutral-100 text-[11px] text-neutral-500 leading-relaxed text-center">
-          Belum punya PIN atau lupa PIN? Hubungi <strong>Owner</strong> untuk mengatur ulang PIN melalui menu Manajemen Pegawai.
+          Nomor HP belum terdaftar atau lupa PIN? Hubungi <strong>Owner</strong> untuk memperbarui data melalui menu Manajemen Pegawai.
         </div>
       </div>
     </div>
   );
 }
-

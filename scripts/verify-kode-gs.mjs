@@ -132,10 +132,10 @@ function createGasEnv(initialTimeIso = '2026-11-16T01:30:00.000Z', opts = {}) {
   ]));
   const pegawaiRows = [
     ['Nama', 'ID', 'email', 'password', 'no_Telepon', 'TglAktif', 'TglNonAktif', 'Status', 'SidikWajah', 'FaceDescriptor'],
-    ['Riska', 'EMP001', 'riska@jnt.test', 'secret123', '0811', '01/01/2026', '', 'AKTIF', 'fp-riska', '[0.11,0.22]'],
-    ['Budi Kurir', 'EMP002', 'budi@jnt.test', 'secret456', '0812', '01/01/2026', '', 'AKTIF', 'fp-budi', '[0.33,0.44]'],
-    ['Siti Magang', 'EMP003', 'siti@jnt.test', 'secret789', '0813', '01/01/2026', '', 'AKTIF', 'fp-siti', '[0.55,0.66]'],
-    ['Dedi Nonaktif', 'EMP004', 'dedi@jnt.test', 'x', '0814', '01/01/2026', '01/10/2026', 'NONAKTIF', '', ''],
+    ['Riska', 'EMP001', 'riska@jnt.test', 'secret123', '081111111111', '01/01/2026', '', 'AKTIF', 'fp-riska', '[0.11,0.22]'],
+    ['Budi Kurir', 'EMP002', 'budi@jnt.test', 'secret456', '081222222222', '01/01/2026', '', 'AKTIF', 'fp-budi', '[0.33,0.44]'],
+    ['Siti Magang', 'EMP003', 'siti@jnt.test', 'secret789', '081333333333', '01/01/2026', '', 'AKTIF', 'fp-siti', '[0.55,0.66]'],
+    ['Dedi Nonaktif', 'EMP004', 'dedi@jnt.test', 'x', '081444444444', '01/01/2026', '01/10/2026', 'NONAKTIF', '', ''],
     ...(opts.extraEmployees || [])
   ];
   sheets.set('DataPegawai', new MockSheet('DataPegawai', pegawaiRows));
@@ -250,11 +250,23 @@ function createGasEnv(initialTimeIso = '2026-11-16T01:30:00.000Z', opts = {}) {
   };
 }
 
-function loginTestEmployee(envObj, ownerTok, nama, idPegawai, pin = '123456', devSuffix = 'dev') {
+const TEST_PHONE_MAP = {
+  EMP001: '081111111111',
+  Riska: '081111111111',
+  EMP002: '081222222222',
+  'Budi Kurir': '081222222222',
+  EMP003: '081333333333',
+  'Siti Magang': '081333333333',
+  EMP004: '081444444444',
+  'Dedi Nonaktif': '081444444444'
+};
+
+function loginTestEmployee(envObj, ownerTok, nama, idPegawai, pin = '123456', devSuffix = 'dev', nomorHP) {
   const setRes = envObj.ctx.setEmployeePin({ idPegawai, nama, pin }, ownerTok);
   assert.equal(setRes.status, 'success', setRes.message);
+  const phone = nomorHP || TEST_PHONE_MAP[idPegawai] || TEST_PHONE_MAP[nama] || '081111111111';
   const loginRes = envObj.ctx.employeeLogin({
-    identifier: idPegawai || nama,
+    nomorHP: phone,
     pin,
     deviceId: `test-${devSuffix}-${idPegawai || nama}`,
     userAgent: 'VerifySuite/1.0'
@@ -339,7 +351,7 @@ const schedEditBeforePulang = ctx.saveJadwalHarian({
 assert.equal(schedEditBeforePulang.status, 'success', schedEditBeforePulang.message);
 
 env.setTimeIso('2026-11-16T11:55:00.000Z'); // 18:55 WIB (before 19:00; >4h so re-login first)
-const riskaEmpTok2 = ctx.employeeLogin({ identifier: 'EMP001', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
+const riskaEmpTok2 = ctx.employeeLogin({ nomorHP: '081111111111', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
 const earlyPulang = ctx.processForm({
   nama: 'Riska', posisi: 'Admin', status: 'PULANG', outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
   lat: -6.201, lng: 106.45, image: 'data:image/jpeg;base64,/9j/4AAQ'
@@ -574,7 +586,7 @@ assert.deepEqual(Object.keys(pubSerialized).sort(), ['duplicateName', 'idPegawai
 // PA-4: serializeEmployeeForOwner strips password/SidikWajah/FaceDescriptor even for Owner
 const ownerSerialized = paEnv.ctx.serializeEmployeeForOwner(sampleRawEmp);
 assert.equal(ownerSerialized.email, 'riska@jnt.test');
-assert.equal(ownerSerialized.noTelepon, '0811');
+assert.equal(ownerSerialized.noTelepon, '081111111111');
 assert.equal(ownerSerialized.password, undefined, 'Owner serializer must never expose password');
 assert.equal(ownerSerialized.SidikWajah, undefined, 'Owner serializer must never expose SidikWajah');
 assert.equal(ownerSerialized.FaceDescriptor, undefined, 'Owner serializer must never expose FaceDescriptor');
@@ -830,7 +842,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
 
   // Trying DATANG at Outlet 2 while Shift 1 is still open must fail!
   pbEnv.setTimeIso('2026-11-21T07:05:00.000Z'); // 14:05 WIB (>4h -> re-login)
-  const budiTok2 = pbEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
+  const budiTok2 = pbEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
   const d2Blocked = pbEnv.ctx.processForm({
     nama: 'Budi Kurir', idPegawai: 'EMP002', status: 'DATANG',
     outlet: 'YZ_ MDP JAYANTI CIKANDE', posisi: 'Pickup'
@@ -855,7 +867,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   assert.equal(d2.assignmentUsed.posisiPenugasan, 'Pickup');
 
   pbEnv.setTimeIso('2026-11-21T11:15:00.000Z'); // 18:15 WIB (>4h from budiTok2 -> re-login)
-  const budiTok3 = pbEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
+  const budiTok3 = pbEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
   const p2 = pbEnv.ctx.processForm({
     nama: 'Budi Kurir', idPegawai: 'EMP002', status: 'PULANG',
     outlet: 'YZ_ MDP JAYANTI CIKANDE', posisi: 'Pickup'
@@ -961,7 +973,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
 
   // At 06:15 WIB on 22 Nov -> PULANG succeeds and closes yesterday's shift with 8j 15m
   pbEnv.setTimeIso('2026-11-21T23:15:00.000Z'); // 22 Nov 06:15 WIB (>4h -> re-login)
-  const budiNightTok2 = pbEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
+  const budiNightTok2 = pbEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '123456', deviceId: 'test-dev-EMP002' }).employeeToken;
   const okNightPulang = pbEnv.ctx.processForm({
     nama: 'Budi Kurir', idPegawai: 'EMP002', status: 'PULANG',
     outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Pickup'
@@ -973,24 +985,24 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   assert.equal(absRow[6], '8j 15m');
 }
 
-// PB-7: Auth & active filter rejects NONAKTIF employee and ambiguous duplicateName without idPegawai
+// PB-7: Auth & active filter rejects NONAKTIF employee and duplicate phone numbers
 {
   const pbEnv = createGasEnv('2026-11-21T01:00:00.000Z', {
     extraEmployees: [
-      ['Andi', '', 'a1@jnt.test', 'p', '081', '01/01/2026', '', 'AKTIF', '', ''],
-      ['Andi', '', 'a2@jnt.test', 'p', '082', '01/01/2026', '', 'AKTIF', '', '']
+      ['Andi', '', 'a1@jnt.test', 'p', '081555555555', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Andi', '', 'a2@jnt.test', 'p', '081555555555', '01/01/2026', '', 'AKTIF', '', '']
     ]
   });
-  const nonAktifLogin = pbEnv.ctx.employeeLogin({ identifier: 'Dedi Nonaktif', pin: '123456', deviceId: 'pb7-dev' });
+  const nonAktifLogin = pbEnv.ctx.employeeLogin({ nomorHP: '081444444444', pin: '123456', deviceId: 'pb7-dev' });
   assert.equal(nonAktifLogin.status, 'error', 'NONAKTIF employee cannot log in');
   const nonAktifSubmit = pbEnv.ctx.processForm({
     nama: 'Dedi Nonaktif', status: 'DATANG', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin'
   });
   assert.equal(nonAktifSubmit.status, 'error');
 
-  const dupLogin = pbEnv.ctx.employeeLogin({ identifier: 'Andi', pin: '123456', deviceId: 'pb7-dup' });
+  const dupLogin = pbEnv.ctx.employeeLogin({ nomorHP: '081555555555', pin: '123456', deviceId: 'pb7-dup' });
   assert.equal(dupLogin.status, 'error');
-  assert.equal(dupLogin.ambiguousName, true, 'Duplicate name without idPegawai must prompt for ID Pegawai');
+  assert.equal(dupLogin.duplicatePhone, true, 'Duplicate active phone must be rejected cleanly');
 }
 
 // PB-8: Duplicate closed single-shift DATANG rejected, IZIN after DATANG rejected, case/whitespace name canonicalized
@@ -1005,7 +1017,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   assert.equal(pbEnv.sheets.get('Data_Absensi').rows[1][1], 'Riska', 'Name should be canonicalized to DataPegawai nama');
 
   pbEnv.setTimeIso('2026-11-21T13:15:00.000Z'); // 20:15 WIB (>4h -> re-login)
-  const riskaTok2 = pbEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
+  const riskaTok2 = pbEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
   const p1 = pbEnv.ctx.processForm({
     nama: 'Riska', status: 'PULANG', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin'
   }, { employeeToken: riskaTok2 });
@@ -1142,7 +1154,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   pbEnv.ctx.processForm({ nama: 'Riska', status: 'DATANG', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin' }, { employeeToken: riskaTok });
   pbEnv.ctx.processForm({ nama: 'Siti Magang', status: 'IZIN', posisi: 'Magang', jenisIzin: 'Sakit', alasan: 'Flu berat' }, { employeeToken: sitiTok });
   pbEnv.setTimeIso('2026-11-18T13:00:00.000Z'); // 20:00 WIB (>4h -> re-login)
-  const riskaTok2 = pbEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
+  const riskaTok2 = pbEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '123456', deviceId: 'test-dev-EMP001' }).employeeToken;
   pbEnv.ctx.processForm({ nama: 'Riska', status: 'PULANG', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin' }, { employeeToken: riskaTok2 });
 
   // Owner marks Budi ALPA on 18 Nov, AND manually records SAKIT for Riska on 18 Nov to test no double-count when HADIR exists
@@ -1189,7 +1201,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
 
 // ==================== v2.10.0 LAYERED SECURITY & AUTHENTICATION (15 SCENARIOS) ====================
 
-// LS-1: Valid employee login by Nama or ID Pegawai updates PinLastUsed & upgrades plaintext PIN
+// LS-1: Valid employee login by Nomor HP updates PinLastUsed & upgrades plaintext PIN
 {
   const lsEnv = createGasEnv('2026-11-21T02:00:00.000Z');
   const ownTok = lsEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
@@ -1199,14 +1211,18 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   assert.ok(String(storedHash).startsWith('sha256$'), 'PIN must be stored as salted SHA-256 hash');
   assert.equal(String(storedHash).includes('246810'), false, 'Raw PIN must never be stored in DataPegawai col K');
 
-  const loginByName = lsEnv.ctx.employeeLogin({ identifier: 'riska', pin: '246810', deviceId: 'dev-ls1-a' });
-  assert.equal(loginByName.status, 'success', loginByName.message);
-  assert.ok(loginByName.employeeToken.startsWith('EMP-'));
+  const loginByPhone = lsEnv.ctx.employeeLogin({ nomorHP: '+62 811-1111-1111', pin: '246810', deviceId: 'dev-ls1-a' });
+  assert.equal(loginByPhone.status, 'success', loginByPhone.message);
+  assert.ok(loginByPhone.employeeToken.startsWith('EMP-'));
   assert.ok(lsEnv.sheets.get('DataPegawai').rows[1][12], 'PinLastUsed (col M) must be updated on login');
+
+  // Name/ID login is no longer accepted as employeeLogin identifier
+  const rejectNameLogin = lsEnv.ctx.employeeLogin({ identifier: 'Riska', pin: '246810', deviceId: 'dev-ls1-name' });
+  assert.equal(rejectNameLogin.status, 'error', 'Nama must be rejected when phone login is enforced');
 
   // Legacy plaintext PIN manually entered in Sheet col K should upgrade transparently on valid login
   lsEnv.sheets.get('DataPegawai').rows[2][10] = '654321';
-  const loginLegacy = lsEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '654321', deviceId: 'dev-ls1-b' });
+  const loginLegacy = lsEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '654321', deviceId: 'dev-ls1-b' });
   assert.equal(loginLegacy.status, 'success', loginLegacy.message);
   assert.ok(String(lsEnv.sheets.get('DataPegawai').rows[2][10]).startsWith('sha256$'), 'Plaintext sheet PIN upgraded to hash');
 }
@@ -1217,26 +1233,26 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   const ownTok = lsEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
   lsEnv.ctx.setEmployeePin({ idPegawai: 'EMP001', nama: 'Riska', pin: '112233' }, ownTok);
 
-  const w1 = lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '000001', deviceId: 'dev-lock' });
+  const w1 = lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '000001', deviceId: 'dev-lock' });
   assert.equal(w1.status, 'error');
   assert.equal(w1.remainingAttempts, 2);
 
-  const w2 = lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '000002', deviceId: 'dev-lock' });
+  const w2 = lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '000002', deviceId: 'dev-lock' });
   assert.equal(w2.status, 'error');
   assert.equal(w2.remainingAttempts, 1);
 
-  const w3 = lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '000003', deviceId: 'dev-lock' });
+  const w3 = lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '000003', deviceId: 'dev-lock' });
   assert.equal(w3.status, 'error');
   assert.equal(w3.locked, true, '3 wrong PINs must lock account for 15 minutes');
 
   // Even correct PIN from another device must fail while locked
-  const duringLock = lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '112233', deviceId: 'dev-other' });
+  const duringLock = lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '112233', deviceId: 'dev-other' });
   assert.equal(duringLock.status, 'error');
   assert.equal(duringLock.locked, true);
 
   // Advance +16 minutes -> unlocks automatically
   lsEnv.setTimeIso('2026-11-21T02:16:00.000Z');
-  const afterLock = lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '112233', deviceId: 'dev-other' });
+  const afterLock = lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '112233', deviceId: 'dev-other' });
   assert.equal(afterLock.status, 'success', afterLock.message);
 }
 
@@ -1361,7 +1377,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   const lsEnv = createGasEnv('2026-11-21T02:00:00.000Z');
   const ownTok = lsEnv.ctx.ownerLogin({ password: 'SecretOwner#2026', deviceId: 'audit-dev' }).token;
   lsEnv.ctx.setEmployeePin({ idPegawai: 'EMP001', nama: 'Riska', pin: '789012' }, ownTok);
-  lsEnv.ctx.employeeLogin({ identifier: 'EMP001', pin: '999999', deviceId: 'audit-dev' }); // failed attempt
+  lsEnv.ctx.employeeLogin({ nomorHP: '081111111111', pin: '999999', deviceId: 'audit-dev' }); // failed attempt
 
   const auditRes = lsEnv.ctx.getAuditLogs({ limit: 50 }, ownTok);
   assert.equal(auditRes.status, 'success');
@@ -1390,9 +1406,9 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   const adminTok = lsEnv.ctx.ownerLogin({ password: 'SecretOwner#2026', deviceId: 'admin-setup' }).token;
   lsEnv.ctx.setEmployeePin({ idPegawai: 'EMP001', nama: 'Riska', pin: '123456' }, adminTok);
   for (let i = 0; i < 5; i++) {
-    lsEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '111111', deviceId: 'rl-emp-dev' });
+    lsEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '111111', deviceId: 'rl-emp-dev' });
   }
-  const empRlBlocked = lsEnv.ctx.employeeLogin({ identifier: 'EMP002', pin: '111111', deviceId: 'rl-emp-dev' });
+  const empRlBlocked = lsEnv.ctx.employeeLogin({ nomorHP: '081222222222', pin: '111111', deviceId: 'rl-emp-dev' });
   assert.equal(empRlBlocked.status, 'error');
   assert.equal(empRlBlocked.rateLimited, true, '6th employeeLogin within 15m must be rate-limited');
 
@@ -1409,7 +1425,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   assert.equal(lsEnv.ctx.setEmployeePin({ idPegawai: 'EMP001', nama: 'Riska', pin: '445566' }, ownTok).status, 'success');
 
   const empLogin = JSON.parse(lsEnv.ctx.doPost({
-    postData: { contents: JSON.stringify({ action: 'employeeLogin', data: { identifier: 'EMP001', pin: '445566', deviceId: 'e2e-phone' } }) }
+    postData: { contents: JSON.stringify({ action: 'employeeLogin', data: { nomorHP: '081111111111', pin: '445566', deviceId: 'e2e-phone' } }) }
   }));
   assert.equal(empLogin.status, 'success');
   const empTok = empLogin.employeeToken;
@@ -1428,7 +1444,7 @@ assert.equal(appTsx.includes('.catch(() => {})'), false, 'verifyOwnerSessionApi 
   lsEnv.setTimeIso('2026-11-21T13:15:00.000Z'); // 20:15 WIB (with +2h CacheService still valid? Wait: +12h would expire, 08:00->20:15 is 12h15m >4h Properties TTL! Use +2h5m for Magang or re-login; let's check!)
   // Wait: Riska Admin 08:00-20:00 is >4h so after 12h session naturally expired — simulate re-login before PULANG!
   const empLogin2 = JSON.parse(lsEnv.ctx.doPost({
-    postData: { contents: JSON.stringify({ action: 'employeeLogin', data: { identifier: 'EMP001', pin: '445566', deviceId: 'e2e-phone' } }) }
+    postData: { contents: JSON.stringify({ action: 'employeeLogin', data: { nomorHP: '081111111111', pin: '445566', deviceId: 'e2e-phone' } }) }
   }));
   const empTok2 = empLogin2.employeeToken;
 
@@ -1577,12 +1593,12 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   // Logout before WebAuthn login
   assert.equal(hbEnv.ctx.employeeLogout(riskaTok).status, 'success');
 
-  // E.3: WebAuthn login with valid ECDSA P-256 signed assertion
-  const loginCh1 = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-1' });
+  // E.3: WebAuthn login with valid ECDSA P-256 signed assertion via Nomor HP
+  const loginCh1 = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-1' });
   assert.equal(loginCh1.status, 'success');
   const signed1 = signMockWebAuthnAssertion(kp1.privateKey, loginCh1.challenge, trustedOrigin, rpId, 2);
   const loginRes1 = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: cred1Id,
     ...signed1,
     deviceId: 'dev-hb-1'
@@ -1593,20 +1609,20 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(JSON.parse(pegSheet.rows[1][15])[0], 2, 'WebAuthn counter incremented on login');
 
   // E.7 & E.8: Anti-replay rejects counter <= storedCounter (2), and rejects forged/tampered signature
-  const loginChReplay = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-1' });
+  const loginChReplay = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-1' });
   const replayAssertion = signMockWebAuthnAssertion(kp1.privateKey, loginChReplay.challenge, trustedOrigin, rpId, 2);
   const replayRes = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: cred1Id,
     ...replayAssertion,
     deviceId: 'dev-hb-1'
   });
   assert.equal(replayRes.status, 'error', 'Counter <= storedCounter must fail anti-replay check');
 
-  const loginChBadSig = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-1' });
+  const loginChBadSig = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-1' });
   const forgedAssertion = signMockWebAuthnAssertion(kp2.privateKey, loginChBadSig.challenge, trustedOrigin, rpId, 5); // Wrong private key for cred1Id
   const badSigRes = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: cred1Id,
     ...forgedAssertion,
     deviceId: 'dev-hb-1'
@@ -1614,10 +1630,10 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(badSigRes.status, 'error', 'Invalid ECDSA signature must be rejected');
 
   // E.5: Unregistered credential fails
-  const loginChUnreg = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-1' });
+  const loginChUnreg = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-1' });
   const unregAssertion = signMockWebAuthnAssertion(kp1.privateKey, loginChUnreg.challenge, trustedOrigin, rpId, 9);
   const unregRes = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: 'NON_EXISTENT_CRED_ID',
     ...unregAssertion,
     deviceId: 'dev-hb-1'
@@ -1629,18 +1645,18 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(rev1.status, 'success');
   assert.equal(rev1.devices.length, 1);
 
-  const chAfterRev = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-1' });
+  const chAfterRev = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-1' });
   const cred1AfterRev = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: cred1Id,
     ...signMockWebAuthnAssertion(kp1.privateKey, chAfterRev.challenge, trustedOrigin, rpId, 10),
     deviceId: 'dev-hb-1'
   });
   assert.equal(cred1AfterRev.status, 'error', 'Revoked device must fail login');
 
-  const chDev2 = hbEnv.ctx.getWebAuthnLoginChallenge({ identifier: 'EMP001', rpId, deviceId: 'dev-hb-2' });
+  const chDev2 = hbEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '081111111111', rpId, deviceId: 'dev-hb-2' });
   const cred2Login = hbEnv.ctx.loginWebAuthn({
-    identifier: 'EMP001',
+    nomorHP: '081111111111',
     credentialId: cred2Id,
     ...signMockWebAuthnAssertion(kp2.privateKey, chDev2.challenge, trustedOrigin, rpId, 3),
     deviceId: 'dev-hb-2'
@@ -1673,29 +1689,29 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(JSON.parse(budiRow[9]).length, 128, 'Col J (FaceDescriptor 128 floats) saved');
 
   // E.12: Matching descriptor logs in & issues employeeToken
-  const faceOk = faceEnv.ctx.loginFaceRecognition({ identifier: 'EMP002', faceDescriptor: closeDesc, deviceId: 'face-dev-1' });
+  const faceOk = faceEnv.ctx.loginFaceRecognition({ nomorHP: '081222222222', faceDescriptor: closeDesc, deviceId: 'face-dev-1' });
   assert.equal(faceOk.status, 'success', faceOk.message);
   assert.ok(faceOk.employeeToken);
   assert.equal(faceOk.authMethod, 'face');
 
   // E.13: Mismatched descriptor (> 0.60 default) fails with Wajah tidak cocok
-  const faceMismatch = faceEnv.ctx.loginFaceRecognition({ identifier: 'EMP002', faceDescriptor: mediumDesc, deviceId: 'face-dev-1' });
+  const faceMismatch = faceEnv.ctx.loginFaceRecognition({ nomorHP: '081222222222', faceDescriptor: mediumDesc, deviceId: 'face-dev-1' });
   assert.equal(faceMismatch.status, 'failed');
   assert.match(faceMismatch.message, /Wajah tidak cocok/i);
 
-  // E.14: Raising Settings face_recognition_threshold to 0.75 allows distance 0.65; lowering to 0.40 rejects 0.25 if >0.40 -> let's verify!
+  // E.14: Raising Settings face_recognition_threshold to 0.75 allows distance 0.65
   const saveThresh = faceEnv.ctx.saveSettings({ face_recognition_threshold: 0.75 }, ownTok);
   assert.equal(saveThresh.status, 'success');
   assert.equal(faceEnv.ctx.getSettings().data.faceRecognitionThreshold, 0.75);
 
-  const faceMediumNowOk = faceEnv.ctx.loginFaceRecognition({ identifier: 'EMP002', faceDescriptor: mediumDesc, deviceId: 'face-dev-2' });
+  const faceMediumNowOk = faceEnv.ctx.loginFaceRecognition({ nomorHP: '081222222222', faceDescriptor: mediumDesc, deviceId: 'face-dev-2' });
   assert.equal(faceMediumNowOk.status, 'success', 'Adjusted Settings threshold 0.75 accepts distance 0.65');
 
   // E.15: Delete face profile clears descriptor and blocks face login
   const delFace = faceEnv.ctx.deleteFaceDescriptor({}, { employeeToken: budiTok });
   assert.equal(delFace.status, 'success');
   assert.equal(faceEnv.sheets.get('DataPegawai').rows[2][9], '', 'Col J cleared on deleteFaceDescriptor');
-  const faceAfterDel = faceEnv.ctx.loginFaceRecognition({ identifier: 'EMP002', faceDescriptor: baseDesc, deviceId: 'face-dev-3' });
+  const faceAfterDel = faceEnv.ctx.loginFaceRecognition({ nomorHP: '081222222222', faceDescriptor: baseDesc, deviceId: 'face-dev-3' });
   assert.equal(faceAfterDel.status, 'failed', 'Deleted face profile cannot log in');
 }
 
@@ -1723,14 +1739,14 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
 
   // E.16: 10 attempts allowed, 11th blocked for loginWebAuthn and loginFaceRecognition
   for (let i = 0; i < 10; i++) {
-    const resW = rlEnv.ctx.loginWebAuthn({ identifier: 'EMP001', credentialId: 'bad', deviceId: 'bio-spam-dev' });
+    const resW = rlEnv.ctx.loginWebAuthn({ nomorHP: '081111111111', credentialId: 'bad', deviceId: 'bio-spam-dev' });
     assert.equal(resW.rateLimited, undefined);
-    const resF = rlEnv.ctx.loginFaceRecognition({ identifier: 'EMP001', faceDescriptor: badDesc, deviceId: 'bio-spam-dev' });
+    const resF = rlEnv.ctx.loginFaceRecognition({ nomorHP: '081111111111', faceDescriptor: badDesc, deviceId: 'bio-spam-dev' });
     assert.equal(resF.rateLimited, undefined);
   }
-  const blockedW = rlEnv.ctx.loginWebAuthn({ identifier: 'EMP001', credentialId: 'bad', deviceId: 'bio-spam-dev' });
+  const blockedW = rlEnv.ctx.loginWebAuthn({ nomorHP: '081111111111', credentialId: 'bad', deviceId: 'bio-spam-dev' });
   assert.equal(blockedW.rateLimited, true, '11th WebAuthn attempt within 15m rate-limited');
-  const blockedF = rlEnv.ctx.loginFaceRecognition({ identifier: 'EMP001', faceDescriptor: badDesc, deviceId: 'bio-spam-dev' });
+  const blockedF = rlEnv.ctx.loginFaceRecognition({ nomorHP: '081111111111', faceDescriptor: badDesc, deviceId: 'bio-spam-dev' });
   assert.equal(blockedF.rateLimited, true, '11th Face login attempt within 15m rate-limited');
 
   // E.17: AuditLog records registration + login attempts and redacts raw keys/descriptors
@@ -1746,5 +1762,131 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(auditStr.includes(kpSpki), false, 'AuditLog must not leak publicKey');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC TESTS (80 TOTAL) PASSED SUCCESSFULLY');
+// ==================== v2.11.1 PHONE NUMBER AUTHENTICATION TESTS (PN-1..PN-6) ====================
+{
+  // PN-1: Normalisasi Nomor HP (+62, 628, 08, dan angka numerik 8xxx dari Google Sheets)
+  const pnEnv = createGasEnv('2026-12-03T02:00:00.000Z', {
+    extraEmployees: [
+      ['Andi SheetNum', 'EMP099', 'andi99@jnt.test', 'x', 81234567890, '01/01/2026', '', 'AKTIF', '', ''],
+      ['Nina TanpaHP', 'EMP098', 'nina98@jnt.test', 'x', '', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  const ownTok = pnEnv.ctx.ownerLogin({ password: 'SecretOwner#2026', deviceId: 'owner-pn' }).token;
+  assert.equal(pnEnv.ctx.setEmployeePin({ idPegawai: 'EMP099', nama: 'Andi SheetNum', pin: '135790' }, ownTok).status, 'success');
+
+  assert.equal(pnEnv.ctx.normalizePhoneNumber('+62 812-3456-7890'), '081234567890');
+  assert.equal(pnEnv.ctx.normalizePhoneNumber('6281234567890'), '081234567890');
+  assert.equal(pnEnv.ctx.normalizePhoneNumber('081234567890'), '081234567890');
+  assert.equal(pnEnv.ctx.normalizePhoneNumber(81234567890), '081234567890');
+  assert.equal(pnEnv.ctx.normalizePhoneNumber('0812'), null);
+  assert.equal(pnEnv.ctx.normalizePhoneNumber('07123456789'), null);
+  assert.equal(pnEnv.ctx.maskPhoneNumber('0812345678'), '0812****5678');
+
+  const variants = ['+62 812-3456-7890', '6281234567890', '081234567890'];
+  for (let i = 0; i < variants.length; i++) {
+    const r = pnEnv.ctx.employeeLogin({ nomorHP: variants[i], pin: '135790', deviceId: `pn1-dev-${i}` });
+    assert.equal(r.status, 'success', `Variant ${variants[i]} must succeed: ${r.message}`);
+    assert.ok(r.employeeToken);
+    assert.equal(r.nama, 'Andi SheetNum');
+  }
+
+  // PN-2: Duplikasi Nomor HP ditolak pada updateEmployeePhone & savePenempatan
+  const dupUpdate = pnEnv.ctx.updateEmployeePhone({ idPegawai: 'EMP098', nama: 'Nina TanpaHP', nomorHP: '081234567890' }, ownTok);
+  assert.equal(dupUpdate.status, 'error');
+  assert.equal(dupUpdate.duplicatePhone, true, 'Owner must not assign duplicate phone to another active employee');
+
+  const okUpdate = pnEnv.ctx.updateEmployeePhone({ idPegawai: 'EMP098', nama: 'Nina TanpaHP', nomorHP: '+62 819-9988-7766' }, ownTok);
+  assert.equal(okUpdate.status, 'success', okUpdate.message);
+  assert.equal(okUpdate.noTelepon, '081999887766');
+
+  // Force duplicate directly in sheet -> savePenempatan rejects duplicate
+  pnEnv.sheets.get('DataPegawai').rows[6][4] = '081234567890';
+  const saveDupPlacement = pnEnv.ctx.savePenempatan({
+    idPegawai: 'EMP098', nama: 'Nina TanpaHP', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin', tanggalMulai: '2026-12-03'
+  }, ownTok);
+  assert.equal(saveDupPlacement.status, 'error');
+  assert.equal(saveDupPlacement.duplicatePhone, true);
+  // Restore Nina empty phone to verify missingPhone warning flag
+  pnEnv.sheets.get('DataPegawai').rows[6][4] = '';
+
+  // PN-3: WebAuthn Login dengan Nomor HP ter-normalisasi
+  const pnEmpTok = pnEnv.ctx.employeeLogin({ nomorHP: '081234567890', pin: '135790', deviceId: 'pn3-setup' }).employeeToken;
+  const kpPn = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const kpPnSpki = toB64Url(kpPn.publicKey.export({ type: 'spki', format: 'der' }));
+  const credPnId = toB64Url(crypto.randomBytes(20));
+  const rpPn = 'absen-jnt.vercel.app';
+  const regChPn = pnEnv.ctx.getWebAuthnRegisterChallenge({ rpId: rpPn }, pnEmpTok);
+  pnEnv.ctx.registerWebAuthnCredential({
+    credentialId: credPnId,
+    publicKey: kpPnSpki,
+    deviceName: 'PhoneAuth Device',
+    clientDataJSON: toB64Url(Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: regChPn.challenge, origin: 'https://absen-jnt.vercel.app' }), 'utf8')),
+    authenticatorData: toB64Url(buildMockAuthenticatorData(rpPn, 0x45, 0))
+  }, pnEmpTok);
+
+  const waCh = pnEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '+62 812-3456-7890', rpId: rpPn, deviceId: 'pn3-dev' });
+  assert.equal(waCh.status, 'success', waCh.message);
+  const waLogin = pnEnv.ctx.loginWebAuthn({
+    nomorHP: '6281234567890',
+    credentialId: credPnId,
+    ...signMockWebAuthnAssertion(kpPn.privateKey, waCh.challenge, 'https://absen-jnt.vercel.app', rpPn, 1),
+    deviceId: 'pn3-dev'
+  });
+  assert.equal(waLogin.status, 'success', waLogin.message);
+  assert.equal(waLogin.authMethod, 'webauthn');
+
+  // PN-4: Face Recognition Login 1:1 dengan Nomor HP ter-normalisasi & pre-check
+  const descPn = createNormalizedDescriptor(0.31, 0);
+  const descMatch = createNormalizedDescriptor(0.31, 0.2);
+  pnEnv.ctx.registerFaceDescriptor({ faceDescriptor: descPn, overwrite: true }, pnEmpTok);
+  const preCheck = pnEnv.ctx.checkEmployeePhone({ nomorHP: '081234567890', deviceId: 'pn4-dev' });
+  assert.equal(preCheck.status, 'success');
+  assert.equal(preCheck.found, true);
+  assert.equal(preCheck.hasFaceDescriptor, true);
+  const facePnLogin = pnEnv.ctx.loginFaceRecognition({ nomorHP: '+62 812-3456-7890', faceDescriptor: descMatch, deviceId: 'pn4-dev' });
+  assert.equal(facePnLogin.status, 'success', facePnLogin.message);
+  assert.equal(facePnLogin.authMethod, 'face');
+
+  // PN-5: Missing / Empty Phone Handling & missingPhone flag
+  const emptyWa = pnEnv.ctx.getWebAuthnLoginChallenge({ nomorHP: '', rpId: rpPn, deviceId: 'pn5-dev' });
+  assert.equal(emptyWa.status, 'error');
+  assert.match(emptyWa.message, /Nomor HP tidak ditemukan/i);
+  const emptyPin = pnEnv.ctx.employeeLogin({ nomorHP: '', pin: '135790', deviceId: 'pn5-dev' });
+  assert.equal(emptyPin.status, 'error');
+  assert.match(emptyPin.message, /Nomor HP tidak ditemukan/i);
+  const unregisteredCheck = pnEnv.ctx.checkEmployeePhone({ nomorHP: '089999999999', deviceId: 'pn5-dev' });
+  assert.equal(unregisteredCheck.status, 'error');
+  assert.match(unregisteredCheck.message, /Nomor HP tidak terdaftar/i);
+
+  const activeList = pnEnv.ctx.getDataPenempatan(ownTok);
+  const ninaItem = activeList.data.find((x) => x.idPegawai === 'EMP098');
+  assert.equal(ninaItem.missingPhone, true, 'Active employee without valid phone must be flagged missingPhone: true');
+  const andiItem = activeList.data.find((x) => x.idPegawai === 'EMP099');
+  assert.equal(andiItem.noTelepon, '081234567890', 'Sheets numeric 81234567890 must normalize to 081234567890');
+  assert.equal(andiItem.missingPhone, false);
+
+  // PN-6: AuditLog masking (0812****7890 / 0812****5678) + zero full phone leak + shared normalized rate-limit bucket
+  const sampleTenDigitMask = pnEnv.ctx.employeeLogin({ nomorHP: '0812345678', pin: '111111', deviceId: 'pn6-mask-dev' });
+  assert.equal(sampleTenDigitMask.status, 'error');
+
+  // Rate limit shared across +62 / 62 / 08 formats for the same account+device
+  for (let i = 0; i < 2; i++) {
+    pnEnv.ctx.employeeLogin({ nomorHP: '+62 812-3456-7890', pin: '000001', deviceId: 'pn6-rl-shared' });
+    pnEnv.ctx.employeeLogin({ nomorHP: '6281234567890', pin: '000002', deviceId: 'pn6-rl-shared' });
+  }
+  pnEnv.ctx.employeeLogin({ nomorHP: '081234567890', pin: '000003', deviceId: 'pn6-rl-shared' });
+  const sixthVariantBlocked = pnEnv.ctx.employeeLogin({ nomorHP: '+62 812-3456-7890', pin: '135790', deviceId: 'pn6-rl-shared' });
+  assert.equal(sixthVariantBlocked.rateLimited, true, 'Variants of same normalized phone share rate-limit bucket');
+
+  const pnAuditLogs = pnEnv.ctx.getAuditLogs({ limit: 100 }, ownTok);
+  const pnAuditText = JSON.stringify(pnAuditLogs.data);
+  assert.ok(pnAuditText.includes('0812****7890'), 'AuditLog must include masked 12-digit phone 0812****7890');
+  assert.ok(pnAuditText.includes('0812****5678'), 'AuditLog must include masked 10-digit phone 0812****5678');
+  assert.equal(pnAuditText.includes('081234567890'), false, 'AuditLog must NEVER contain full 081234567890');
+  assert.equal(pnAuditText.includes('0812345678'), false, 'AuditLog must NEVER contain full 0812345678');
+  assert.equal(pnAuditText.includes('81234567890'), false, 'AuditLog must NEVER contain unmasked raw 81234567890');
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH TESTS (86 TOTAL) PASSED SUCCESSFULLY');
+
 

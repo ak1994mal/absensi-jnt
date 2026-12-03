@@ -269,6 +269,7 @@ const BIOMETRIC_HINT_KEY = "jnt_last_bio_hint";
 
 export interface BiometricDeviceHint {
   identifier: string;
+  nomorHP?: string;
   nama?: string;
   idPegawai?: string;
   hasWebAuthn?: boolean;
@@ -276,14 +277,38 @@ export interface BiometricDeviceHint {
   updatedAt?: number;
 }
 
+export function sanitizePhoneInput(raw: string): string {
+  let digits = String(raw || "").replace(/\D/g, "");
+  if (digits.startsWith("628")) {
+    digits = "0" + digits.slice(2);
+  }
+  return digits.slice(0, 14);
+}
+
+export function normalizeClientPhone(raw: string): string | null {
+  let cleaned = String(raw || "").trim().replace(/[\s\-\(\)\.]/g, "");
+  if (!cleaned) return null;
+  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1);
+  if (!/^\d+$/.test(cleaned)) return null;
+  if (cleaned.startsWith("62")) {
+    cleaned = "0" + cleaned.slice(2);
+  } else if (cleaned.startsWith("8")) {
+    cleaned = "0" + cleaned;
+  }
+  if (!/^08\d{8,12}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
 export function saveLastBiometricHint(hint: BiometricDeviceHint): void {
   try {
-    const cleanId = String(hint.identifier || "").trim();
+    const cleanPhone = normalizeClientPhone(hint.nomorHP || hint.identifier || "") || "";
+    const cleanId = cleanPhone || String(hint.identifier || "").trim();
     if (!cleanId) return;
     localStorage.setItem(
       BIOMETRIC_HINT_KEY,
       JSON.stringify({
         identifier: cleanId,
+        nomorHP: cleanPhone || undefined,
         nama: hint.nama || "",
         idPegawai: hint.idPegawai || "",
         hasWebAuthn: !!hint.hasWebAuthn,
@@ -354,18 +379,32 @@ async function gasPost(
 
 // ==================== EMPLOYEE AUTH ENDPOINTS ====================
 
-export async function employeeLoginApi(identifier: string, pin: string) {
+export async function employeeLoginApi(nomorHP: string, pin: string) {
+  const cleanPhone = normalizeClientPhone(nomorHP) || sanitizePhoneInput(nomorHP);
   return gasPost(
     'employeeLogin',
     {
-      identifier: identifier.trim(),
-      nama: identifier.trim(),
+      nomorHP: cleanPhone,
       pin: pin.trim(),
       deviceId: getDeviceId(),
       userAgent: getUserAgentHint()
     },
     false,
     20000
+  );
+}
+
+export async function checkEmployeePhoneApi(nomorHP: string) {
+  const cleanPhone = normalizeClientPhone(nomorHP) || sanitizePhoneInput(nomorHP);
+  return gasPost(
+    'checkEmployeePhone',
+    {
+      nomorHP: cleanPhone,
+      deviceId: getDeviceId(),
+      userAgent: getUserAgentHint()
+    },
+    false,
+    15000
   );
 }
 
@@ -444,12 +483,12 @@ export async function registerWebAuthnCredentialApi(payload: {
   return gasPost('registerWebAuthnCredential', payload, false, 20000, undefined, true);
 }
 
-export async function getWebAuthnLoginChallengeApi(identifier: string, rpId: string) {
+export async function getWebAuthnLoginChallengeApi(nomorHP: string, rpId: string) {
+  const cleanPhone = normalizeClientPhone(nomorHP) || sanitizePhoneInput(nomorHP);
   return gasPost(
     'getWebAuthnLoginChallenge',
     {
-      identifier: identifier.trim(),
-      nama: identifier.trim(),
+      nomorHP: cleanPhone,
       rpId,
       deviceId: getDeviceId(),
       userAgent: getUserAgentHint()
@@ -460,18 +499,19 @@ export async function getWebAuthnLoginChallengeApi(identifier: string, rpId: str
 }
 
 export async function loginWebAuthnApi(payload: {
-  identifier: string;
+  nomorHP: string;
   credentialId: string;
   authenticatorData: string;
   clientDataJSON: string;
   signature: string;
   counter?: number;
 }) {
+  const cleanPhone = normalizeClientPhone(payload.nomorHP) || sanitizePhoneInput(payload.nomorHP);
   return gasPost(
     'loginWebAuthn',
     {
       ...payload,
-      nama: payload.identifier.trim(),
+      nomorHP: cleanPhone,
       deviceId: getDeviceId(),
       userAgent: getUserAgentHint()
     },
@@ -500,12 +540,12 @@ export async function deleteFaceDescriptorApi(params: { idPegawai?: string; nama
   return gasPost('deleteFaceDescriptor', params, asOwner, 20000, undefined, !asOwner);
 }
 
-export async function loginFaceRecognitionApi(identifier: string, faceDescriptor: number[]) {
+export async function loginFaceRecognitionApi(nomorHP: string, faceDescriptor: number[]) {
+  const cleanPhone = normalizeClientPhone(nomorHP) || sanitizePhoneInput(nomorHP);
   return gasPost(
     'loginFaceRecognition',
     {
-      identifier: identifier.trim(),
-      nama: identifier.trim(),
+      nomorHP: cleanPhone,
       faceDescriptor,
       deviceId: getDeviceId(),
       userAgent: getUserAgentHint()
@@ -550,6 +590,10 @@ export async function fetchAuditLogsApi(filters: { action?: string; actor?: stri
 
 export async function setEmployeePinApi(data: { idPegawai?: string; nama: string; pin: string }) {
   return gasPost('setEmployeePin', data, true, 20000);
+}
+
+export async function updateEmployeePhoneApi(data: { idPegawai?: string; nama: string; nomorHP: string }) {
+  return gasPost('updateEmployeePhone', data, true, 20000);
 }
 
 // ==================== ATTENDANCE & OWNER RESOURCE ENDPOINTS ====================

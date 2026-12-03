@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.11.0` (3-Layer Hybrid Biometric Employee Authentication — Siap Deploy GAS & Vercel) |
-| **Terakhir Diperbarui** | 22 November 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 80/80) |
+| **Versi Saat Ini** | `v2.11.1` (Phone Number Authentication + 3-Layer Hybrid Biometric — Siap Deploy GAS & Vercel) |
+| **Terakhir Diperbarui** | 3 Desember 2026 |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 86/86) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,19 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.11.1] — 3 Desember 2026
+- **SECURITY & UX — Phone Number Employee Authentication (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/App.tsx`, `EmployeeLogin.tsx`, `BiometricLogin.tsx`, `FaceLogin.tsx`, `ManajemenPegawaiTab.tsx`):**
+  - **Normalisasi & Validasi Nomor HP (`normalizePhoneNumber`, `maskPhoneNumber`, `ensurePhoneNumberColumn`):**
+    - Memanfaatkan kolom `E` (`no_Telepon`) pada `DataPegawai` tanpa menggeser struktur kolom existing.
+    - Menormalisasi input `+628...`, `628...`, maupun angka `8xxxxxxxx...` (kasus leading zero terhapus Google Sheets) menjadi format standar `08xxxxxxxxxx` (10–14 digit); menolak format tidak valid atau angka `0` yang hilang jika panjang kurang dari 9 digit setelah `8`.
+    - Penyensoran nomor HP (`0812****5678`) di seluruh entri `AuditLog` (baik kolom `Actor` maupun `Details`) dan rate-limit per `normalizedPhone + deviceId`.
+  - **Migrasi Autentikasi 3 Lapis ke `nomorHP`:**
+    - `employeeLogin`, `getWebAuthnLoginChallenge`, `loginWebAuthn`, dan `loginFaceRecognition` kini menerima `nomorHP` tervalidasi menggantikan `nama`/`idPegawai`, serta menolak login jika nomor HP belum terdaftar, tidak unik antar pegawai aktif, atau milik pegawai nonaktif.
+    - Endpoint publik baru `checkEmployeePhone` melakukan pra-validasi keberadaan akun dan profil wajah sebelum frontend mengunduh model AI atau menyalakan kamera (`FaceLogin.tsx`).
+  - **Manajemen Nomor HP Owner (`updateEmployeePhone` + `ManajemenPegawaiTab.tsx`):**
+    - Modal **Atur Nomor HP** khusus Owner memvalidasi format dan keunikan nomor HP antar pegawai `AKTIF` serta memformat sel Sheets sebagai teks (`@`) agar angka `0` di depan tidak hilang; `getActiveEmployeesSafe()` menandai `missingPhone` & `duplicatePhone` dan `savePenempatan()` menolak duplikasi nomor HP pegawai aktif.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 86/86 skenario lolos (80 uji sebelumnya + 6 uji Phone Auth `PN-1`..`PN-6`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.11.0] — 22 November 2026
 - **SECURITY & UX — 3-Layer Hybrid Biometric Employee Authentication (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/App.tsx`, `EmployeeLogin.tsx`, `BiometricLogin.tsx`, `FaceLogin.tsx`, `DaftarBiometric.tsx`, `DaftarWajah.tsx`, `ManajemenPegawaiTab.tsx`, `src/utils/biometricHelpers.ts`):**

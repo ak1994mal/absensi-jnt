@@ -4,13 +4,15 @@ import { AlertCircle, Fingerprint, Loader2 } from 'lucide-react';
 import {
   getWebAuthnLoginChallengeApi,
   loginWebAuthnApi,
+  normalizeClientPhone,
+  sanitizePhoneInput,
   saveLastBiometricHint
 } from '../api';
 import { EmployeeSession } from '../types/attendance';
 import { getWebAuthnRpId, parseSignCountFromAuthDataB64Url } from '../utils/biometricHelpers';
 
 interface BiometricLoginProps {
-  identifier: string;
+  nomorHP: string;
   gasUrlConfigured: boolean;
   highlighted?: boolean;
   onLoginSuccess: (session: EmployeeSession) => void;
@@ -18,7 +20,7 @@ interface BiometricLoginProps {
 }
 
 export default function BiometricLogin({
-  identifier,
+  nomorHP,
   gasUrlConfigured,
   highlighted = false,
   onLoginSuccess,
@@ -29,9 +31,14 @@ export default function BiometricLogin({
 
   const handleWebAuthnLogin = async () => {
     setError('');
-    const cleanId = identifier.trim();
-    if (!cleanId) {
-      setError('Masukkan Nama Lengkap atau ID Pegawai Anda terlebih dahulu.');
+    const rawDigits = sanitizePhoneInput(nomorHP);
+    if (!rawDigits) {
+      setError('Masukkan Nomor HP Anda terlebih dahulu (contoh: 08123456789).');
+      return;
+    }
+    const normPhone = normalizeClientPhone(rawDigits);
+    if (!normPhone) {
+      setError('Format Nomor HP tidak valid. Gunakan awalan 08 (10–14 digit).');
       return;
     }
     if (!gasUrlConfigured) {
@@ -46,9 +53,9 @@ export default function BiometricLogin({
     setLoading(true);
     try {
       const rpId = getWebAuthnRpId();
-      const challengeRes = await getWebAuthnLoginChallengeApi(cleanId, rpId);
+      const challengeRes = await getWebAuthnLoginChallengeApi(normPhone, rpId);
       if (challengeRes?.status !== 'success' || !challengeRes?.challenge) {
-        const msg = challengeRes?.message || 'Perangkat biometric belum terdaftar untuk akun ini.';
+        const msg = challengeRes?.message || 'Perangkat biometric belum terdaftar untuk nomor HP ini.';
         if (challengeRes?.biometricNotRegistered || challengeRes?.rateLimited) {
           onFallbackToPin(msg);
           return;
@@ -72,7 +79,7 @@ export default function BiometricLogin({
 
       const counter = parseSignCountFromAuthDataB64Url(assertion.response.authenticatorData);
       const loginRes = await loginWebAuthnApi({
-        identifier: cleanId,
+        nomorHP: normPhone,
         credentialId: assertion.id,
         authenticatorData: assertion.response.authenticatorData,
         clientDataJSON: assertion.response.clientDataJSON,
@@ -82,7 +89,8 @@ export default function BiometricLogin({
 
       if (loginRes?.status === 'success' && loginRes?.employeeToken) {
         saveLastBiometricHint({
-          identifier: loginRes.idPegawai || loginRes.nama || cleanId,
+          identifier: normPhone,
+          nomorHP: normPhone,
           nama: loginRes.nama,
           idPegawai: loginRes.idPegawai,
           hasWebAuthn: true,

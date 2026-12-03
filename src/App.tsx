@@ -23,6 +23,7 @@ import {
   getEmployeeToken,
   setEmployeeSession,
   getSavedEmployeeSession,
+  getLastBiometricHint,
   saveLastBiometricHint,
   employeeVerifyApi,
   employeeLogoutApi,
@@ -1044,13 +1045,17 @@ export default function App() {
               hasFaceDescriptor: !!vRes.hasFaceDescriptor
             };
             if (restored.hasWebAuthn || restored.hasFaceDescriptor) {
-              saveLastBiometricHint({
-                identifier: restored.idPegawai || restored.nama,
-                nama: restored.nama,
-                idPegawai: restored.idPegawai,
-                hasWebAuthn: restored.hasWebAuthn,
-                hasFace: restored.hasFaceDescriptor
-              });
+              const existingHint = getLastBiometricHint();
+              if (existingHint?.nomorHP || existingHint?.identifier) {
+                saveLastBiometricHint({
+                  identifier: existingHint.nomorHP || existingHint.identifier,
+                  nomorHP: existingHint.nomorHP,
+                  nama: restored.nama,
+                  idPegawai: restored.idPegawai,
+                  hasWebAuthn: restored.hasWebAuthn,
+                  hasFace: restored.hasFaceDescriptor
+                });
+              }
             }
             setEmployeeSession(restored);
             setEmployeeSessionState(restored);

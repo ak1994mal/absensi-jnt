@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-11-21-v2.11.0-hybrid-biometric";
+const BACKEND_VERSION = "2026-12-03-v2.11.1-phone-auth";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -66,7 +66,8 @@ function getDeploymentInfo() {
       "ownerSessionManagement",
       "webAuthnBiometric",
       "faceRecognitionAuth",
-      "biometricLivenessGate"
+      "biometricLivenessGate",
+      "phoneNumberAuth"
     ]
   };
 }
@@ -191,12 +192,16 @@ function doPost(e) {
       result = getAuditLogs(data, ownerToken);
     } else if (action === 'employeeLogin') {
       result = employeeLogin(Object.assign({}, (payload.data || payload), { deviceId: deviceId, userAgent: userAgent }));
+    } else if (action === 'checkEmployeePhone') {
+      result = checkEmployeePhone(Object.assign({}, (payload.data || payload), { deviceId: deviceId, userAgent: userAgent }));
     } else if (action === 'employeeVerify') {
       result = employeeVerify(employeeToken);
     } else if (action === 'employeeLogout') {
       result = employeeLogout(employeeToken);
     } else if (action === 'setEmployeePin') {
       result = setEmployeePin(data, ownerToken);
+    } else if (action === 'updateEmployeePhone') {
+      result = updateEmployeePhone(data, ownerToken);
     } else if (action === 'getWebAuthnRegisterChallenge') {
       result = getWebAuthnRegisterChallenge(data, employeeToken);
     } else if (action === 'registerWebAuthnCredential') {
@@ -273,7 +278,7 @@ function doPost(e) {
 
     const selfLoggedActions = [
       'ownerLogin', 'ownerLogout', 'changeOwnerPassword', 'getOwnerSessions',
-      'revokeOwnerSession', 'setEmployeePin', 'employeeLogin', 'employeeLogout',
+      'revokeOwnerSession', 'setEmployeePin', 'updateEmployeePhone', 'checkEmployeePhone', 'employeeLogin', 'employeeLogout',
       'getWebAuthnRegisterChallenge', 'registerWebAuthnCredential',
       'getWebAuthnLoginChallenge', 'loginWebAuthn', 'revokeWebAuthnDevice',
       'registerFaceDescriptor', 'deleteFaceDescriptor', 'loginFaceRecognition',
@@ -501,6 +506,9 @@ function sanitizeAuditDetails(details) {
     const k = keys[i];
     if (/password|pin|token|secret|image|base64|foto|facedescriptor|publickey|signature|clientdatajson|authenticatordata/i.test(k) && k.indexOf("Prefix") === -1 && k.indexOf("Mask") === -1 && k.indexOf("Count") === -1 && k.indexOf("Has") === -1) {
       out[k] = "[REDACTED]";
+    } else if (/^(nomorhp|notelepon|phone|identifier)$/i.test(k) && (typeof details[k] === "string" || typeof details[k] === "number")) {
+      const s = String(details[k] || "").trim();
+      out[k] = s.indexOf("****") !== -1 ? s : maskPhoneNumber(s);
     } else {
       const v = details[k];
       out[k] = (v && typeof v === "object") ? sanitizeAuditDetails(v) : v;
@@ -1069,10 +1077,72 @@ function getAuditLogs(filters, ownerToken) {
   return { status: "success", data: logs, backendVersion: BACKEND_VERSION };
 }
 
-// ==================== EMPLOYEE PIN, WEBAUTHN & FACE AUTHENTICATION ====================
+// ==================== EMPLOYEE PHONE, PIN, WEBAUTHN & FACE AUTHENTICATION ====================
+
+function normalizePhoneNumber(nomorHP) {
+  if (nomorHP === null || nomorHP === undefined) return null;
+  let cleaned = String(nomorHP).trim().replace(/[\s\-\(\)\.]/g, "");
+  if (!cleaned) return null;
+  if (cleaned.charAt(0) === "+") cleaned = cleaned.slice(1);
+  if (!/^\d+$/.test(cleaned)) return null;
+
+  if (cleaned.indexOf("62") === 0) {
+    cleaned = "0" + cleaned.slice(2);
+  } else if (cleaned.charAt(0) === "8") {
+    // Google Sheets numeric cells strip leading 0 (e.g. 08123456789 -> 8123456789)
+    cleaned = "0" + cleaned;
+  }
+
+  if (!/^08\d{8,12}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+function maskPhoneNumber(nomorHP) {
+  if (nomorHP === null || nomorHP === undefined) return "anonymous";
+  const rawStr = String(nomorHP).trim();
+  if (!rawStr) return "anonymous";
+  const norm = normalizePhoneNumber(rawStr);
+  if (norm) {
+    return norm.slice(0, 4) + "****" + norm.slice(-4);
+  }
+  const digitsOnly = rawStr.replace(/\D/g, "");
+  if (digitsOnly.length >= 6) {
+    return digitsOnly.slice(0, 3) + "****" + digitsOnly.slice(-2);
+  }
+  return "[invalid-phone]";
+}
+
+function formatAuditPhoneActor(empName, rawPhone) {
+  const masked = maskPhoneNumber(rawPhone);
+  return empName ? (empName + " (" + masked + ")") : masked;
+}
+
+function extractPhoneFromAuthPayload(data) {
+  if (!data || typeof data !== "object") return "";
+  if (data.nomorHP !== undefined && data.nomorHP !== null && String(data.nomorHP).trim() !== "") {
+    return String(data.nomorHP).trim();
+  }
+  if (data.noTelepon !== undefined && data.noTelepon !== null && String(data.noTelepon).trim() !== "") {
+    return String(data.noTelepon).trim();
+  }
+  if (data.phone !== undefined && data.phone !== null && String(data.phone).trim() !== "") {
+    return String(data.phone).trim();
+  }
+  if (data.identifier !== undefined && data.identifier !== null && String(data.identifier).trim() !== "") {
+    return String(data.identifier).trim();
+  }
+  return "";
+}
+
+function ensurePhoneNumberColumn(sheet) {
+  if (!sheet) return;
+  const hE = String(sheet.getRange(1, 5).getValue() || "").trim();
+  if (!hE) sheet.getRange(1, 5).setValue("no_Telepon");
+}
 
 function ensurePinColumns(sheet) {
   if (!sheet) return;
+  ensurePhoneNumberColumn(sheet);
   const hK = String(sheet.getRange(1, 11).getValue() || "").trim();
   const hL = String(sheet.getRange(1, 12).getValue() || "").trim();
   const hM = String(sheet.getRange(1, 13).getValue() || "").trim();
@@ -1188,6 +1258,59 @@ function formatPublicWebAuthnDevices(devices) {
   });
 }
 
+function buildEmployeeAuthRecord(rowIndex, rowValues) {
+  const nama = rowValues[0] ? String(rowValues[0]).trim() : "";
+  const idPegawai = rowValues[1] ? String(rowValues[1]).trim() : "";
+  const rawPhone = (rowValues[4] !== null && rowValues[4] !== undefined) ? String(rowValues[4]).trim() : "";
+  const normPhone = normalizePhoneNumber(rowValues[4]) || "";
+  const webAuthnDevices = readWebAuthnDevicesFromRow(rowValues);
+  const faceDesc = parseFaceDescriptorArray(rowValues[9]);
+  return {
+    rowIndex: rowIndex,
+    nama: nama,
+    idPegawai: idPegawai,
+    noTeleponRaw: rawPhone,
+    noTelepon: normPhone,
+    sidikWajah: rowValues[8] ? String(rowValues[8]).trim() : "",
+    faceDescriptor: faceDesc,
+    hasFaceDescriptor: !!faceDesc,
+    pinHash: rowValues[10] ? String(rowValues[10]).trim() : "",
+    pinCreatedAt: rowValues[11] ? String(rowValues[11]).trim() : "",
+    pinLastUsed: rowValues[12] ? String(rowValues[12]).trim() : "",
+    webAuthnDevices: webAuthnDevices,
+    hasWebAuthn: webAuthnDevices.length > 0
+  };
+}
+
+function findActiveEmployeeByPhoneForAuth(ss, rawPhone) {
+  const sheet = (ss || getSpreadsheet()).getSheetByName("DataPegawai");
+  if (!sheet) return { ok: false, reason: "no_sheet" };
+  ensureWebAuthnColumns(sheet);
+  const cleanRaw = (rawPhone !== null && rawPhone !== undefined) ? String(rawPhone).trim() : "";
+  if (!cleanRaw) return { ok: false, reason: "empty_phone" };
+
+  const normPhone = normalizePhoneNumber(cleanRaw);
+  if (!normPhone) return { ok: false, reason: "invalid_phone" };
+
+  const values = sheet.getDataRange().getValues();
+  const matches = [];
+  for (let i = 1; i < values.length; i++) {
+    const nama = values[i][0] ? String(values[i][0]).trim() : "";
+    if (!nama) continue;
+    const statusRaw = (values[i][7] !== null && values[i][7] !== undefined) ? String(values[i][7]).trim().toUpperCase() : "";
+    if (statusRaw !== "AKTIF") continue;
+
+    const rowPhone = normalizePhoneNumber(values[i][4]);
+    if (rowPhone && rowPhone === normPhone) {
+      matches.push(buildEmployeeAuthRecord(i + 1, values[i]));
+    }
+  }
+
+  if (matches.length === 1) return { ok: true, sheet: sheet, employee: matches[0], normalizedPhone: normPhone };
+  if (matches.length > 1) return { ok: false, reason: "duplicate_phone", normalizedPhone: normPhone };
+  return { ok: false, reason: "not_found", normalizedPhone: normPhone };
+}
+
 function findActiveEmployeeRowForAuth(ss, identifier) {
   const sheet = (ss || getSpreadsheet()).getSheetByName("DataPegawai");
   if (!sheet) return { ok: false, reason: "no_sheet" };
@@ -1196,8 +1319,10 @@ function findActiveEmployeeRowForAuth(ss, identifier) {
   const cleanIdOrName = String(identifier || "").trim();
   if (!cleanIdOrName) return { ok: false, reason: "empty" };
   const normKey = normalizeTextKey(cleanIdOrName);
+  const normPhone = normalizePhoneNumber(cleanIdOrName);
 
   const idMatches = [];
+  const phoneMatches = [];
   const nameMatches = [];
 
   for (let i = 1; i < values.length; i++) {
@@ -1206,25 +1331,12 @@ function findActiveEmployeeRowForAuth(ss, identifier) {
     const statusRaw = (values[i][7] !== null && values[i][7] !== undefined) ? String(values[i][7]).trim().toUpperCase() : "";
     if (statusRaw !== "AKTIF") continue;
 
-    const idPegawai = values[i][1] ? String(values[i][1]).trim() : "";
-    const webAuthnDevices = readWebAuthnDevicesFromRow(values[i]);
-    const faceDesc = parseFaceDescriptorArray(values[i][9]);
-    const rec = {
-      rowIndex: i + 1,
-      nama: nama,
-      idPegawai: idPegawai,
-      sidikWajah: values[i][8] ? String(values[i][8]).trim() : "",
-      faceDescriptor: faceDesc,
-      hasFaceDescriptor: !!faceDesc,
-      pinHash: values[i][10] ? String(values[i][10]).trim() : "",
-      pinCreatedAt: values[i][11] ? String(values[i][11]).trim() : "",
-      pinLastUsed: values[i][12] ? String(values[i][12]).trim() : "",
-      webAuthnDevices: webAuthnDevices,
-      hasWebAuthn: webAuthnDevices.length > 0
-    };
-
-    if (idPegawai && normalizeTextKey(idPegawai) === normKey) {
+    const rec = buildEmployeeAuthRecord(i + 1, values[i]);
+    if (rec.idPegawai && normalizeTextKey(rec.idPegawai) === normKey) {
       idMatches.push(rec);
+    }
+    if (normPhone && rec.noTelepon && rec.noTelepon === normPhone) {
+      phoneMatches.push(rec);
     }
     if (normalizeTextKey(nama) === normKey) {
       nameMatches.push(rec);
@@ -1233,6 +1345,8 @@ function findActiveEmployeeRowForAuth(ss, identifier) {
 
   if (idMatches.length === 1) return { ok: true, sheet: sheet, employee: idMatches[0] };
   if (idMatches.length > 1) return { ok: false, reason: "ambiguous" };
+  if (phoneMatches.length === 1) return { ok: true, sheet: sheet, employee: phoneMatches[0] };
+  if (phoneMatches.length > 1) return { ok: false, reason: "duplicate_phone" };
   if (nameMatches.length === 1) return { ok: true, sheet: sheet, employee: nameMatches[0] };
   if (nameMatches.length > 1) return { ok: false, reason: "ambiguous_name" };
   return { ok: false, reason: "not_found" };
@@ -1366,16 +1480,151 @@ function setEmployeePin(data, ownerToken) {
   };
 }
 
+function updateEmployeePhone(data, ownerToken) {
+  const auth = checkOwnerToken(ownerToken);
+  if (!auth.ok) {
+    logAudit("updateEmployeePhone", "anonymous", "", "", "FAILED", { reason: "unauthorized" });
+    return { status: "error", authRequired: true, message: auth.message, backendVersion: BACKEND_VERSION };
+  }
+
+  const identifier = (data && (data.idPegawai || data.nama)) ? String(data.idPegawai || data.nama).trim() : "";
+  const rawPhone = (data && (data.nomorHP !== undefined ? data.nomorHP : data.noTelepon));
+  const normPhone = normalizePhoneNumber(rawPhone);
+
+  if (!identifier) {
+    return { status: "error", message: "Nama atau ID Pegawai wajib diisi.", backendVersion: BACKEND_VERSION };
+  }
+  if (!normPhone) {
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx (10–14 digit).", backendVersion: BACKEND_VERSION };
+  }
+
+  const ss = getSpreadsheet();
+  const lookup = findActiveEmployeeRowForAuth(ss, identifier);
+  if (!lookup.ok) {
+    return { status: "error", message: "Pegawai aktif tidak ditemukan.", backendVersion: BACKEND_VERSION };
+  }
+
+  const emp = lookup.employee;
+  const sheet = lookup.sheet;
+  const values = sheet.getDataRange().getValues();
+  for (let i = 1; i < values.length; i++) {
+    if ((i + 1) === emp.rowIndex) continue;
+    const nama = values[i][0] ? String(values[i][0]).trim() : "";
+    if (!nama) continue;
+    const statusRaw = (values[i][7] !== null && values[i][7] !== undefined) ? String(values[i][7]).trim().toUpperCase() : "";
+    if (statusRaw !== "AKTIF") continue;
+    const existingNorm = normalizePhoneNumber(values[i][4]);
+    if (existingNorm && existingNorm === normPhone) {
+      logAudit("updateEmployeePhone", "Owner", "", "", "FAILED", {
+        reason: "duplicate_phone",
+        targetPegawai: emp.nama,
+        phoneMask: maskPhoneNumber(normPhone)
+      });
+      return {
+        status: "error",
+        duplicatePhone: true,
+        message: "Nomor HP sudah terdaftar pada pegawai aktif lain (" + nama + "). Gunakan nomor HP yang unik.",
+        backendVersion: BACKEND_VERSION
+      };
+    }
+  }
+
+  const phoneCell = sheet.getRange(emp.rowIndex, 5);
+  try {
+    if (typeof phoneCell.setNumberFormat === "function") {
+      phoneCell.setNumberFormat("@");
+    }
+  } catch (e) {}
+  phoneCell.setValue(normPhone);
+
+  logAudit("updateEmployeePhone", "Owner", "", "", "SUCCESS", {
+    idPegawai: emp.idPegawai || "-",
+    nama: emp.nama,
+    phoneMask: maskPhoneNumber(normPhone)
+  });
+
+  return {
+    status: "success",
+    message: "Nomor HP login untuk " + emp.nama + " berhasil disimpan (" + normPhone + ").",
+    nama: emp.nama,
+    idPegawai: emp.idPegawai,
+    noTelepon: normPhone,
+    backendVersion: BACKEND_VERSION
+  };
+}
+
+function checkEmployeePhone(data) {
+  const rawPhone = extractPhoneFromAuthPayload(data);
+  const normPhone = normalizePhoneNumber(rawPhone);
+  const deviceId = (data && data.deviceId) ? String(data.deviceId).slice(0, 80) : (_currentRequestMeta.deviceId || "emp_client");
+  const userAgent = (data && data.userAgent) ? String(data.userAgent).slice(0, 160) : (_currentRequestMeta.userAgent || "Browser");
+
+  const accountKey = normPhone || normalizeTextKey(rawPhone || "unknown");
+  const rl = checkRateLimit(accountKey + "|" + deviceId, "checkEmployeePhone", 20, 15);
+  if (!rl.allowed) {
+    return {
+      status: "error",
+      rateLimited: true,
+      retryAfterSeconds: rl.retryAfterSeconds,
+      message: "Terlalu banyak percobaan. Silakan gunakan PIN atau coba lagi nanti.",
+      backendVersion: BACKEND_VERSION
+    };
+  }
+
+  if (!rawPhone) {
+    return { status: "error", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
+  }
+  if (!normPhone) {
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
+  }
+
+  const ss = getSpreadsheet();
+  const lookup = findActiveEmployeeByPhoneForAuth(ss, normPhone);
+  if (!lookup.ok) {
+    logAudit("checkEmployeePhone", maskPhoneNumber(normPhone), deviceId, userAgent, "FAILED", {
+      reason: lookup.reason,
+      phoneMask: maskPhoneNumber(normPhone)
+    });
+    if (lookup.reason === "duplicate_phone") {
+      return {
+        status: "error",
+        duplicatePhone: true,
+        message: "Nomor HP terdaftar pada lebih dari satu pegawai aktif. Hubungi Owner.",
+        backendVersion: BACKEND_VERSION
+      };
+    }
+    return { status: "error", message: "Nomor HP tidak terdaftar", backendVersion: BACKEND_VERSION };
+  }
+
+  const emp = lookup.employee;
+  return {
+    status: "success",
+    found: true,
+    hasWebAuthn: !!emp.hasWebAuthn,
+    hasFaceDescriptor: !!emp.hasFaceDescriptor,
+    hasPin: !!emp.pinHash,
+    backendVersion: BACKEND_VERSION
+  };
+}
+
 function employeeLogin(data) {
-  const identifier = (data && (data.identifier || data.idPegawai || data.nama)) ? String(data.identifier || data.idPegawai || data.nama).trim() : "";
+  const rawPhone = extractPhoneFromAuthPayload(data);
+  const normPhone = normalizePhoneNumber(rawPhone);
+  const maskedActor = rawPhone ? maskPhoneNumber(rawPhone) : "anonymous";
   const pin = (data && data.pin !== undefined && data.pin !== null) ? String(data.pin).trim() : "";
   const deviceId = (data && data.deviceId) ? String(data.deviceId).slice(0, 80) : (_currentRequestMeta.deviceId || "emp_client");
   const userAgent = (data && data.userAgent) ? String(data.userAgent).slice(0, 160) : (_currentRequestMeta.userAgent || "Browser");
 
-  const accountKey = normalizeTextKey(identifier || "-");
+  const accountKey = normPhone || normalizeTextKey(rawPhone || "-");
   const rl = checkRateLimit(accountKey + "|" + deviceId, "employeeLogin", 5, 15);
   if (!rl.allowed) {
-    logAudit("employeeLogin", identifier || "anonymous", deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "rate_limit", retryAfterSeconds: rl.retryAfterSeconds });
+    logAudit("employeeLogin", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "rate_limit",
+      phoneMask: maskedActor,
+      retryAfterSeconds: rl.retryAfterSeconds
+    });
     return {
       status: "error",
       rateLimited: true,
@@ -1385,32 +1634,62 @@ function employeeLogin(data) {
     };
   }
 
-  if (!identifier || !pin) {
-    logAudit("employeeLogin", identifier || "anonymous", deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "missing_credentials" });
-    return { status: "error", message: "Nama / ID Pegawai dan PIN wajib diisi.", backendVersion: BACKEND_VERSION };
+  if (!rawPhone || !pin) {
+    logAudit("employeeLogin", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "missing_credentials",
+      phoneMask: maskedActor
+    });
+    return {
+      status: "error",
+      message: !rawPhone ? "Nomor HP tidak ditemukan" : "Nomor HP dan PIN wajib diisi.",
+      backendVersion: BACKEND_VERSION
+    };
+  }
+
+  if (!normPhone) {
+    logAudit("employeeLogin", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "invalid_phone_format",
+      phoneMask: maskedActor
+    });
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
   }
 
   if (!/^\d{4,6}$/.test(pin)) {
-    logAudit("employeeLogin", identifier, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "invalid_pin_format" });
+    logAudit("employeeLogin", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "invalid_pin_format",
+      phoneMask: maskedActor
+    });
     return { status: "error", message: "Format PIN harus 4–6 digit angka.", backendVersion: BACKEND_VERSION };
   }
 
   const ss = getSpreadsheet();
-  const lookup = findActiveEmployeeRowForAuth(ss, identifier);
+  const lookup = findActiveEmployeeByPhoneForAuth(ss, normPhone);
   if (!lookup.ok) {
-    logAudit("employeeLogin", identifier, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: lookup.reason });
-    if (lookup.reason === "ambiguous_name") {
+    logAudit("employeeLogin", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: lookup.reason,
+      phoneMask: maskedActor
+    });
+    if (lookup.reason === "duplicate_phone") {
       return {
         status: "error",
-        ambiguousName: true,
-        message: "Terdapat nama pegawai yang sama. Silakan login menggunakan ID Pegawai Anda.",
+        duplicatePhone: true,
+        message: "Nomor HP terdaftar pada lebih dari satu pegawai aktif. Hubungi Owner.",
         backendVersion: BACKEND_VERSION
       };
     }
-    return { status: "error", message: "Nama / ID Pegawai atau PIN tidak valid.", backendVersion: BACKEND_VERSION };
+    return { status: "error", message: "Nomor HP tidak terdaftar", backendVersion: BACKEND_VERSION };
   }
 
   const emp = lookup.employee;
+  const actorLabel = formatAuditPhoneActor(emp.nama, emp.noTelepon || normPhone);
   const props = PropertiesService.getScriptProperties();
   const lockKey = "EMP_LOCK_" + sha256Hex((emp.idPegawai || emp.nama).toLowerCase()).slice(0, 24);
   const nowMs = new Date().getTime();
@@ -1426,7 +1705,13 @@ function employeeLogin(data) {
 
   if (lockRec.lockedUntil && lockRec.lockedUntil > nowMs) {
     const waitMins = Math.max(1, Math.ceil((lockRec.lockedUntil - nowMs) / 60000));
-    logAudit("employeeLogin", emp.nama, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "account_locked", idPegawai: emp.idPegawai || "-" });
+    logAudit("employeeLogin", actorLabel, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "account_locked",
+      idPegawai: emp.idPegawai || "-",
+      phoneMask: maskedActor
+    });
     return {
       status: "error",
       locked: true,
@@ -1437,7 +1722,13 @@ function employeeLogin(data) {
   }
 
   if (!emp.pinHash) {
-    logAudit("employeeLogin", emp.nama, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "pin_not_set", idPegawai: emp.idPegawai || "-" });
+    logAudit("employeeLogin", actorLabel, deviceId, userAgent, "FAILED", {
+      method: "pin",
+      success: false,
+      reason: "pin_not_set",
+      idPegawai: emp.idPegawai || "-",
+      phoneMask: maskedActor
+    });
     return {
       status: "error",
       pinNotSet: true,
@@ -1453,13 +1744,14 @@ function employeeLogin(data) {
     try {
       props.setProperty(lockKey, JSON.stringify({ failCount: nextFail, lockedUntil: nextLockedUntil }));
     } catch (e) {}
-    logAudit("employeeLogin", emp.nama, deviceId, userAgent, "FAILED", {
+    logAudit("employeeLogin", actorLabel, deviceId, userAgent, "FAILED", {
       method: "pin",
       success: false,
       reason: "wrong_pin",
       failCount: nextFail,
       locked: isNowLocked,
-      idPegawai: emp.idPegawai || "-"
+      idPegawai: emp.idPegawai || "-",
+      phoneMask: maskedActor
     });
     if (isNowLocked) {
       return {
@@ -1473,7 +1765,7 @@ function employeeLogin(data) {
     return {
       status: "error",
       remainingAttempts: 3 - nextFail,
-      message: "PIN salah! Sisa percobaan sebelum terkunci: " + (3 - nextFail) + ".",
+      message: "Nomor HP dan PIN tidak cocok! Sisa percobaan sebelum terkunci: " + (3 - nextFail) + ".",
       backendVersion: BACKEND_VERSION
     };
   }
@@ -1493,11 +1785,16 @@ function employeeLogin(data) {
 
   const issued = issueEmployeeSession(ss, emp, deviceId, userAgent, "pin");
   if (!issued.ok) {
-    logAudit("employeeLogin", emp.nama, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "storage_error" });
+    logAudit("employeeLogin", actorLabel, deviceId, userAgent, "FAILED", { method: "pin", success: false, reason: "storage_error", phoneMask: maskedActor });
     return { status: "error", message: issued.message, backendVersion: BACKEND_VERSION };
   }
 
-  logAudit("employeeLogin", emp.nama, deviceId, userAgent, "SUCCESS", { method: "pin", success: true, idPegawai: emp.idPegawai || "-" });
+  logAudit("employeeLogin", actorLabel, deviceId, userAgent, "SUCCESS", {
+    method: "pin",
+    success: true,
+    idPegawai: emp.idPegawai || "-",
+    phoneMask: maskedActor
+  });
   return issued.response;
 }
 
@@ -2341,11 +2638,14 @@ function registerWebAuthnCredential(data, employeeToken) {
 }
 
 function getWebAuthnLoginChallenge(data) {
-  const identifier = (data && (data.identifier || data.idPegawai || data.nama)) ? String(data.identifier || data.idPegawai || data.nama).trim() : "";
+  const rawPhone = extractPhoneFromAuthPayload(data);
+  const normPhone = normalizePhoneNumber(rawPhone);
+  const maskedActor = rawPhone ? maskPhoneNumber(rawPhone) : "anonymous";
   const deviceId = (data && data.deviceId) ? String(data.deviceId).slice(0, 80) : (_currentRequestMeta.deviceId || "emp_client");
   const userAgent = (data && data.userAgent) ? String(data.userAgent).slice(0, 160) : (_currentRequestMeta.userAgent || "Browser");
 
-  const rl = checkRateLimit(deviceId, "webauthnChallenge", 20, 15);
+  const accountKey = normPhone || normalizeTextKey(rawPhone || "-");
+  const rl = checkRateLimit(accountKey + "|" + deviceId, "webauthnChallenge", 20, 15);
   if (!rl.allowed) {
     return {
       status: "error",
@@ -2356,23 +2656,30 @@ function getWebAuthnLoginChallenge(data) {
     };
   }
 
-  if (!identifier) {
-    return { status: "error", message: "Masukkan Nama atau ID Pegawai terlebih dahulu.", backendVersion: BACKEND_VERSION };
+  if (!rawPhone) {
+    return { status: "error", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
+  }
+  if (!normPhone) {
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
   }
 
   const ss = getSpreadsheet();
-  const lookup = findActiveEmployeeRowForAuth(ss, identifier);
+  const lookup = findActiveEmployeeByPhoneForAuth(ss, normPhone);
   if (!lookup.ok) {
-    logAudit("getWebAuthnLoginChallenge", identifier, deviceId, userAgent, "FAILED", { method: "webauthn", reason: lookup.reason });
-    if (lookup.reason === "ambiguous_name") {
+    logAudit("getWebAuthnLoginChallenge", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      reason: lookup.reason,
+      phoneMask: maskedActor
+    });
+    if (lookup.reason === "duplicate_phone") {
       return {
         status: "error",
-        ambiguousName: true,
-        message: "Terdapat nama pegawai yang sama. Gunakan ID Pegawai Anda.",
+        duplicatePhone: true,
+        message: "Nomor HP terdaftar pada lebih dari satu pegawai aktif. Hubungi Owner.",
         backendVersion: BACKEND_VERSION
       };
     }
-    return { status: "error", message: "Pegawai aktif tidak ditemukan atau belum mendaftarkan biometric.", backendVersion: BACKEND_VERSION };
+    return { status: "error", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
   }
 
   const emp = lookup.employee;
@@ -2380,7 +2687,7 @@ function getWebAuthnLoginChallenge(data) {
     return {
       status: "error",
       biometricNotRegistered: true,
-      message: "Perangkat biometric belum terdaftar untuk akun ini. Silakan login menggunakan PIN.",
+      message: "Perangkat biometric belum terdaftar untuk nomor HP ini. Silakan login menggunakan PIN.",
       backendVersion: BACKEND_VERSION
     };
   }
@@ -2397,6 +2704,7 @@ function getWebAuthnLoginChallenge(data) {
     rpId: rpId,
     idPegawai: emp.idPegawai || "",
     nama: emp.nama,
+    nomorHP: normPhone,
     expiresAt: new Date().getTime() + 5 * 60 * 1000
   };
   try {
@@ -2417,16 +2725,20 @@ function getWebAuthnLoginChallenge(data) {
 }
 
 function loginWebAuthn(data) {
-  const identifier = (data && (data.identifier || data.idPegawai || data.nama)) ? String(data.identifier || data.idPegawai || data.nama).trim() : "";
+  const rawPhone = extractPhoneFromAuthPayload(data);
+  const normPhone = normalizePhoneNumber(rawPhone);
+  const maskedActor = rawPhone ? maskPhoneNumber(rawPhone) : "anonymous";
   const deviceId = (data && data.deviceId) ? String(data.deviceId).slice(0, 80) : (_currentRequestMeta.deviceId || "emp_client");
   const userAgent = (data && data.userAgent) ? String(data.userAgent).slice(0, 160) : (_currentRequestMeta.userAgent || "Browser");
 
-  const rl = checkRateLimit(deviceId, "loginWebAuthn", 10, 15);
+  const accountKey = normPhone || normalizeTextKey(rawPhone || "-");
+  const rl = checkRateLimit(accountKey + "|" + deviceId, "loginWebAuthn", 10, 15);
   if (!rl.allowed) {
-    logAudit("loginWebAuthn", identifier || "anonymous", deviceId, userAgent, "FAILED", {
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
       method: "webauthn",
       success: false,
       deviceId: deviceId,
+      phoneMask: maskedActor,
       reason: "rate_limit",
       retryAfterSeconds: rl.retryAfterSeconds
     });
@@ -2444,9 +2756,30 @@ function loginWebAuthn(data) {
   const clientDataB64 = data && data.clientDataJSON ? String(data.clientDataJSON).trim() : "";
   const signatureB64 = data && data.signature ? String(data.signature).trim() : "";
 
-  if (!identifier || !credentialId || !authDataB64 || !clientDataB64 || !signatureB64) {
-    logAudit("loginWebAuthn", identifier || "anonymous", deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "missing_assertion_fields" });
-    return { status: "error", message: "Biometric gagal, silakan gunakan PIN.", backendVersion: BACKEND_VERSION };
+  if (!rawPhone || !credentialId || !authDataB64 || !clientDataB64 || !signatureB64) {
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "missing_assertion_fields"
+    });
+    return {
+      status: "error",
+      message: !rawPhone ? "Nomor HP tidak ditemukan" : "Biometric gagal, silakan gunakan PIN.",
+      backendVersion: BACKEND_VERSION
+    };
+  }
+
+  if (!normPhone) {
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "invalid_phone_format"
+    });
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
   }
 
   let clientData = null;
@@ -2469,26 +2802,51 @@ function loginWebAuthn(data) {
   } catch (e) {}
 
   if (!storedChallenge || storedChallenge.challenge !== clientData.challenge || (storedChallenge.expiresAt && storedChallenge.expiresAt < new Date().getTime())) {
-    logAudit("loginWebAuthn", identifier, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "challenge_invalid_or_expired" });
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "challenge_invalid_or_expired"
+    });
     return { status: "error", message: "Challenge biometric tidak valid atau kadaluwarsa. Coba lagi atau gunakan PIN.", backendVersion: BACKEND_VERSION };
   }
 
   const expectedRpId = storedChallenge.rpId || "absen-jnt.vercel.app";
   if (!isAllowedWebAuthnOrigin(clientData.origin, expectedRpId)) {
-    logAudit("loginWebAuthn", identifier, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "origin_not_allowed" });
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "origin_not_allowed"
+    });
     return { status: "error", message: "Origin domain WebAuthn tidak diizinkan.", backendVersion: BACKEND_VERSION };
   }
 
   const ss = getSpreadsheet();
-  const lookup = findActiveEmployeeRowForAuth(ss, identifier);
+  const lookup = findActiveEmployeeByPhoneForAuth(ss, normPhone);
   if (!lookup.ok) {
-    logAudit("loginWebAuthn", identifier, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: lookup.reason });
-    return { status: "error", message: "Pegawai aktif tidak ditemukan.", backendVersion: BACKEND_VERSION };
+    logAudit("loginWebAuthn", maskedActor, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: lookup.reason
+    });
+    return { status: "error", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
   }
 
   const emp = lookup.employee;
-  if (normalizeTextKey(emp.nama) !== normalizeTextKey(storedChallenge.nama)) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "challenge_identity_mismatch" });
+  const actorLabel = formatAuditPhoneActor(emp.nama, normPhone);
+  if (normalizeTextKey(emp.nama) !== normalizeTextKey(storedChallenge.nama) || (storedChallenge.nomorHP && storedChallenge.nomorHP !== normPhone)) {
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "challenge_identity_mismatch"
+    });
     return { status: "error", message: "Identitas challenge tidak sesuai.", backendVersion: BACKEND_VERSION };
   }
 
@@ -2501,8 +2859,14 @@ function loginWebAuthn(data) {
     }
   }
   if (devIdx === -1) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "credential_not_found" });
-    return { status: "error", message: "Perangkat biometric belum terdaftar untuk akun ini. Silakan gunakan PIN.", backendVersion: BACKEND_VERSION };
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", {
+      method: "webauthn",
+      success: false,
+      deviceId: deviceId,
+      phoneMask: maskedActor,
+      reason: "credential_not_found"
+    });
+    return { status: "error", message: "Perangkat biometric belum terdaftar untuk nomor HP ini. Silakan gunakan PIN.", backendVersion: BACKEND_VERSION };
   }
 
   const targetDev = devices[devIdx];
@@ -2516,11 +2880,11 @@ function loginWebAuthn(data) {
 
   const expectedRpHash = sha256Uint8(stringToUtf8Bytes(expectedRpId));
   if (!bytesEqualConstTime(parsedAuth.rpIdHash, expectedRpHash)) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "rpid_hash_mismatch" });
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "rpid_hash_mismatch" });
     return { status: "error", message: "Verifikasi RP ID WebAuthn gagal.", backendVersion: BACKEND_VERSION };
   }
   if (!parsedAuth.userPresent) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "up_flag_missing" });
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "up_flag_missing" });
     return { status: "error", message: "Konfirmasi kehadiran pengguna biometric tidak valid.", backendVersion: BACKEND_VERSION };
   }
 
@@ -2532,18 +2896,18 @@ function loginWebAuthn(data) {
 
   const signatureBytes = base64UrlToBytes(signatureB64);
   if (!verifyWebAuthnEcdsaP256(targetDev.publicKey, signedBytes, signatureBytes)) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "invalid_signature", idPegawai: emp.idPegawai || "-" });
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "invalid_signature", idPegawai: emp.idPegawai || "-" });
     return { status: "error", message: "Verifikasi tanda tangan biometric gagal, silakan gunakan PIN.", backendVersion: BACKEND_VERSION };
   }
 
   const storedCounter = Number(targetDev.counter) || 0;
   const incomingSignCount = Number(parsedAuth.signCount) || 0;
   if (data && data.counter !== undefined && data.counter !== null && Number(data.counter) !== incomingSignCount) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "counter_payload_mismatch" });
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "counter_payload_mismatch" });
     return { status: "error", message: "Counter biometric tidak konsisten (anti-replay).", backendVersion: BACKEND_VERSION };
   }
   if (storedCounter > 0 && incomingSignCount <= storedCounter) {
-    logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, reason: "counter_replay", storedCounter: storedCounter, incomingSignCount: incomingSignCount });
+    logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "FAILED", { method: "webauthn", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "counter_replay", storedCounter: storedCounter, incomingSignCount: incomingSignCount });
     return { status: "error", message: "Replay biometric terdeteksi (counter tidak valid). Silakan login menggunakan PIN.", backendVersion: BACKEND_VERSION };
   }
 
@@ -2561,12 +2925,13 @@ function loginWebAuthn(data) {
     return { status: "error", message: issued.message, backendVersion: BACKEND_VERSION };
   }
 
-  logAudit("loginWebAuthn", emp.nama, deviceId, userAgent, "SUCCESS", {
+  logAudit("loginWebAuthn", actorLabel, deviceId, userAgent, "SUCCESS", {
     method: "webauthn",
     success: true,
     deviceId: deviceId,
     deviceName: targetDev.deviceName || "-",
     idPegawai: emp.idPegawai || "-",
+    phoneMask: maskedActor,
     timestamp: nowIso
   });
   return issued.response;
@@ -2757,16 +3122,20 @@ function deleteFaceDescriptor(data, authTokens) {
 }
 
 function loginFaceRecognition(data) {
-  const identifier = (data && (data.identifier || data.idPegawai || data.nama)) ? String(data.identifier || data.idPegawai || data.nama).trim() : "";
+  const rawPhone = extractPhoneFromAuthPayload(data);
+  const normPhone = normalizePhoneNumber(rawPhone);
+  const maskedActor = rawPhone ? maskPhoneNumber(rawPhone) : "anonymous";
   const deviceId = (data && data.deviceId) ? String(data.deviceId).slice(0, 80) : (_currentRequestMeta.deviceId || "emp_client");
   const userAgent = (data && data.userAgent) ? String(data.userAgent).slice(0, 160) : (_currentRequestMeta.userAgent || "Browser");
 
-  const rl = checkRateLimit(deviceId, "loginFaceRecognition", 10, 15);
+  const accountKey = normPhone || normalizeTextKey(rawPhone || "-");
+  const rl = checkRateLimit(accountKey + "|" + deviceId, "loginFaceRecognition", 10, 15);
   if (!rl.allowed) {
-    logAudit("loginFaceRecognition", identifier || "anonymous", deviceId, userAgent, "FAILED", {
+    logAudit("loginFaceRecognition", maskedActor, deviceId, userAgent, "FAILED", {
       method: "face",
       success: false,
       deviceId: deviceId,
+      phoneMask: maskedActor,
       reason: "rate_limit",
       retryAfterSeconds: rl.retryAfterSeconds
     });
@@ -2780,33 +3149,42 @@ function loginFaceRecognition(data) {
   }
 
   const inputDesc = parseFaceDescriptorArray(data && data.faceDescriptor);
-  if (!identifier || !inputDesc) {
-    logAudit("loginFaceRecognition", identifier || "anonymous", deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, reason: "invalid_input" });
-    return { status: "error", message: "Nama / ID Pegawai dan descriptor wajah (128 dimensi) wajib valid.", backendVersion: BACKEND_VERSION };
+  if (!rawPhone) {
+    logAudit("loginFaceRecognition", maskedActor, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "empty_phone" });
+    return { status: "error", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
+  }
+  if (!normPhone) {
+    logAudit("loginFaceRecognition", maskedActor, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "invalid_phone_format" });
+    return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
+  }
+  if (!inputDesc) {
+    logAudit("loginFaceRecognition", maskedActor, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "invalid_input" });
+    return { status: "error", message: "Descriptor wajah (128 dimensi) tidak valid.", backendVersion: BACKEND_VERSION };
   }
 
   const ss = getSpreadsheet();
-  const lookup = findActiveEmployeeRowForAuth(ss, identifier);
+  const lookup = findActiveEmployeeByPhoneForAuth(ss, normPhone);
   if (!lookup.ok) {
-    logAudit("loginFaceRecognition", identifier, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, reason: lookup.reason });
-    if (lookup.reason === "ambiguous_name") {
+    logAudit("loginFaceRecognition", maskedActor, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: lookup.reason });
+    if (lookup.reason === "duplicate_phone") {
       return {
         status: "error",
-        ambiguousName: true,
-        message: "Terdapat nama pegawai yang sama. Gunakan ID Pegawai Anda.",
+        duplicatePhone: true,
+        message: "Nomor HP terdaftar pada lebih dari satu pegawai aktif. Hubungi Owner.",
         backendVersion: BACKEND_VERSION
       };
     }
-    return { status: "failed", message: "Wajah tidak cocok atau akun tidak ditemukan.", backendVersion: BACKEND_VERSION };
+    return { status: "failed", message: "Nomor HP tidak ditemukan", backendVersion: BACKEND_VERSION };
   }
 
   const emp = lookup.employee;
+  const actorLabel = formatAuditPhoneActor(emp.nama, normPhone);
   if (!emp.faceDescriptor) {
-    logAudit("loginFaceRecognition", emp.nama, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, reason: "face_not_registered" });
+    logAudit("loginFaceRecognition", actorLabel, deviceId, userAgent, "FAILED", { method: "face", success: false, deviceId: deviceId, phoneMask: maskedActor, reason: "face_not_registered" });
     return {
       status: "failed",
       faceNotRegistered: true,
-      message: "Profil wajah belum terdaftar untuk akun ini. Silakan gunakan PIN.",
+      message: "Profil wajah belum terdaftar untuk nomor HP ini. Silakan gunakan PIN.",
       backendVersion: BACKEND_VERSION
     };
   }
@@ -2820,10 +3198,11 @@ function loginFaceRecognition(data) {
   const threshold = getConfiguredFaceThreshold(ss);
 
   if (!(distance < threshold)) {
-    logAudit("loginFaceRecognition", emp.nama, deviceId, userAgent, "FAILED", {
+    logAudit("loginFaceRecognition", actorLabel, deviceId, userAgent, "FAILED", {
       method: "face",
       success: false,
       deviceId: deviceId,
+      phoneMask: maskedActor,
       distance: Number(distance.toFixed(4)),
       threshold: threshold
     });
@@ -2844,11 +3223,12 @@ function loginFaceRecognition(data) {
     return { status: "error", message: issued.message, backendVersion: BACKEND_VERSION };
   }
 
-  logAudit("loginFaceRecognition", emp.nama, deviceId, userAgent, "SUCCESS", {
+  logAudit("loginFaceRecognition", actorLabel, deviceId, userAgent, "SUCCESS", {
     method: "face",
     success: true,
     deviceId: deviceId,
     idPegawai: emp.idPegawai || "-",
+    phoneMask: maskedActor,
     distance: Number(distance.toFixed(4)),
     threshold: threshold,
     timestamp: nowIso
@@ -2931,6 +3311,8 @@ function serializeEmployeeForOwner(emp) {
     tanggalNonAktif: emp.tanggalNonAktif || "",
     status: emp.status || "AKTIF",
     missingId: !!emp.missingId,
+    missingPhone: !!emp.missingPhone,
+    duplicatePhone: !!emp.duplicatePhone,
     duplicateName: !!emp.duplicateName,
     hasPin: !!emp.hasPin,
     pinCreatedAt: emp.pinCreatedAt || "",
@@ -2946,9 +3328,11 @@ function serializeEmployeeForOwner(emp) {
 function getActiveEmployeesSafe(ss) {
   const sheet = (ss || getSpreadsheet()).getSheetByName("DataPegawai");
   if (!sheet) return [];
+  ensurePhoneNumberColumn(sheet);
   const values = sheet.getDataRange().getValues();
   const rawList = [];
   const nameCounts = {};
+  const phoneCounts = {};
 
   // (A-S): Nama(0), ID(1), email(2), password(3 - NEVER EXPOSE), no_Telepon(4), TglAktif(5), TglNonAktif(6), Status(7), SidikWajah(8), FaceDescriptor(9 - NEVER EXPOSE), PinAbsen(10 - NEVER EXPOSE), PinCreatedAt(11), PinLastUsed(12), WebAuthnCols(13-18)
   for (let i = 1; i < values.length; i++) {
@@ -2960,14 +3344,21 @@ function getActiveEmployeesSafe(ss) {
     const idPegawai = values[i][1] ? String(values[i][1]).trim() : "";
     const normName = normalizeTextKey(nama);
     nameCounts[normName] = (nameCounts[normName] || 0) + 1;
+    const rawPhoneStr = (values[i][4] !== null && values[i][4] !== undefined) ? String(values[i][4]).trim() : "";
+    const normPhone = normalizePhoneNumber(values[i][4]);
+    if (normPhone) {
+      phoneCounts[normPhone] = (phoneCounts[normPhone] || 0) + 1;
+    }
     const webAuthnDevices = readWebAuthnDevicesFromRow(values[i]);
     const hasFace = !!parseFaceDescriptorArray(values[i][9]);
 
     rawList.push({
+      rowIndex: i + 1,
       idPegawai: idPegawai,
       nama: nama,
       email: values[i][2] ? String(values[i][2]).trim() : "",
-      noTelepon: values[i][4] ? String(values[i][4]).trim() : "",
+      noTelepon: normPhone || rawPhoneStr,
+      normPhone: normPhone,
       tanggalAktif: parseSheetDate(values[i][5]),
       tanggalNonAktif: parseSheetDate(values[i][6]),
       status: "AKTIF",
@@ -2993,6 +3384,8 @@ function getActiveEmployeesSafe(ss) {
       tanggalNonAktif: emp.tanggalNonAktif,
       status: emp.status,
       missingId: !emp.idPegawai,
+      missingPhone: !emp.normPhone,
+      duplicatePhone: !!(emp.normPhone && (phoneCounts[emp.normPhone] || 0) > 1),
       duplicateName: (nameCounts[normName] || 0) > 1,
       hasPin: emp.hasPin,
       pinCreatedAt: emp.pinCreatedAt,
@@ -3737,6 +4130,35 @@ function savePenempatan(data, ownerToken) {
         message: "Nama pegawai \"" + emp.nama + "\" duplikat di DataPegawai dan ID Pegawai kosong. Lengkapi ID Pegawai unik terlebih dahulu.",
         backendVersion: BACKEND_VERSION
       };
+    }
+    if (emp.duplicatePhone) {
+      return {
+        status: "error",
+        duplicatePhone: true,
+        message: "Nomor HP pegawai \"" + emp.nama + "\" terdeteksi duplikat di DataPegawai. Pastikan setiap pegawai aktif memiliki Nomor HP unik.",
+        backendVersion: BACKEND_VERSION
+      };
+    }
+    if (data && (data.nomorHP !== undefined || data.noTelepon !== undefined)) {
+      const requestedPhone = data.nomorHP !== undefined ? data.nomorHP : data.noTelepon;
+      const normReqPhone = normalizePhoneNumber(requestedPhone);
+      if (!normReqPhone) {
+        return { status: "error", message: "Format Nomor HP tidak valid. Gunakan format 08xxxxxxxxxx.", backendVersion: BACKEND_VERSION };
+      }
+      const conflictPhone = employees.find(function(other) {
+        const sameEmp = (emp.idPegawai && other.idPegawai)
+          ? normalizeTextKey(emp.idPegawai) === normalizeTextKey(other.idPegawai)
+          : normalizeTextKey(emp.nama) === normalizeTextKey(other.nama);
+        return !sameEmp && normalizePhoneNumber(other.noTelepon) === normReqPhone;
+      });
+      if (conflictPhone) {
+        return {
+          status: "error",
+          duplicatePhone: true,
+          message: "Nomor HP sudah terdaftar pada pegawai aktif lain (" + conflictPhone.nama + ").",
+          backendVersion: BACKEND_VERSION
+        };
+      }
     }
     const effectiveId = emp.idPegawai || reqId;
 

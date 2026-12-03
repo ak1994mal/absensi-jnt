@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Camera, Loader2, ScanFace, X } from 'lucide-react';
-import { loginFaceRecognitionApi, saveLastBiometricHint } from '../api';
+import {
+  checkEmployeePhoneApi,
+  loginFaceRecognitionApi,
+  normalizeClientPhone,
+  sanitizePhoneInput,
+  saveLastBiometricHint
+} from '../api';
 import { EmployeeSession } from '../types/attendance';
 import { extractLivenessMetrics, loadFaceModelsLazy } from '../utils/biometricHelpers';
 
 interface FaceLoginProps {
-  identifier: string;
+  nomorHP: string;
   gasUrlConfigured: boolean;
   onLoginSuccess: (session: EmployeeSession) => void;
   onFallbackToPin: (reasonMsg?: string) => void;
 }
 
 export default function FaceLogin({
-  identifier,
+  nomorHP,
   gasUrlConfigured,
   onLoginSuccess,
   onFallbackToPin
 }: FaceLoginProps) {
+  const [checkingPhone, setCheckingPhone] = useState(false);
   const [active, setActive] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [livenessProgress, setLivenessProgress] = useState(0);
@@ -45,14 +52,43 @@ export default function FaceLogin({
 
   const handleStartFaceScan = async () => {
     setError('');
-    const cleanId = identifier.trim();
-    if (!cleanId) {
-      setError('Masukkan Nama Lengkap atau ID Pegawai Anda terlebih dahulu.');
+    const rawDigits = sanitizePhoneInput(nomorHP);
+    if (!rawDigits) {
+      setError('Masukkan Nomor HP Anda terlebih dahulu (contoh: 08123456789).');
+      return;
+    }
+    const normPhone = normalizeClientPhone(rawDigits);
+    if (!normPhone) {
+      setError('Format Nomor HP tidak valid. Gunakan awalan 08 (10–14 digit).');
       return;
     }
     if (!gasUrlConfigured) {
       setError('URL server Google Apps Script belum terkonfigurasi.');
       return;
+    }
+
+    // Validasi nomor HP terdaftar & memiliki profil wajah sebelum mengaktifkan kamera
+    setCheckingPhone(true);
+    try {
+      const checkRes = await checkEmployeePhoneApi(normPhone);
+      if (checkRes?.status !== 'success' || !checkRes?.found) {
+        const msg = checkRes?.message || 'Nomor HP tidak terdaftar';
+        if (checkRes?.rateLimited) {
+          onFallbackToPin(msg);
+          return;
+        }
+        setError(msg);
+        return;
+      }
+      if (!checkRes.hasFaceDescriptor) {
+        onFallbackToPin('Profil wajah belum terdaftar untuk nomor HP ini. Silakan login menggunakan PIN.');
+        return;
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Gagal memverifikasi nomor HP sebelum membuka kamera.');
+      return;
+    } finally {
+      setCheckingPhone(false);
     }
 
     cancelledRef.current = false;
@@ -135,11 +171,12 @@ export default function FaceLogin({
       }
 
       setStatusText('Memverifikasi wajah di server...');
-      const res = await loginFaceRecognitionApi(cleanId, bestDescriptor);
+      const res = await loginFaceRecognitionApi(normPhone, bestDescriptor);
 
       if (res?.status === 'success' && res?.employeeToken) {
         saveLastBiometricHint({
-          identifier: res.idPegawai || res.nama || cleanId,
+          identifier: normPhone,
+          nomorHP: normPhone,
           nama: res.nama,
           idPegawai: res.idPegawai,
           hasWebAuthn: !!res.hasWebAuthn,
@@ -179,10 +216,20 @@ export default function FaceLogin({
         <button
           type="button"
           onClick={handleStartFaceScan}
-          className="w-full min-h-[48px] px-4 py-2.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-300 text-neutral-900 font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+          disabled={checkingPhone}
+          className="w-full min-h-[48px] px-4 py-2.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-300 text-neutral-900 font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
         >
-          <ScanFace className="w-5 h-5 text-[#cc0000] shrink-0" />
-          <span className="whitespace-nowrap">Login dengan Wajah</span>
+          {checkingPhone ? (
+            <>
+              <Loader2 className="w-5 h-5 animate-spin text-[#cc0000] shrink-0" />
+              <span className="whitespace-nowrap">Memeriksa Nomor HP...</span>
+            </>
+          ) : (
+            <>
+              <ScanFace className="w-5 h-5 text-[#cc0000] shrink-0" />
+              <span className="whitespace-nowrap">Login dengan Wajah</span>
+            </>
+          )}
         </button>
       ) : (
         <div className="rounded-xl border border-neutral-200 bg-neutral-950 overflow-hidden">
