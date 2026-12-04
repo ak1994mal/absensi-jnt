@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.11.1` (Phone Number Authentication + 3-Layer Hybrid Biometric — Siap Deploy GAS & Vercel) |
+| **Versi Saat Ini** | `v2.11.2` (Arrival Status Detail & 10m Default Tolerance — Siap Deploy GAS & Vercel) |
 | **Terakhir Diperbarui** | 3 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 86/86) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 91/91) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,16 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.11.2] — 3 Desember 2026
+- **UX & ATTENDANCE LOGIC — Position-Aware Arrival Status Labels & 10m Default Tolerance (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/types/attendance.ts`, `src/App.tsx`, `KehadiranPegawaiTab.tsx`, `KoreksiAbsensiTab.tsx`):**
+  - **Toleransi Default 10 Menit (`DEFAULT_TOLERANSI_TELAT = 10`):** Menyeragamkan fallback toleransi telat menjadi 10 menit (tetap dapat diubah Owner melalui `Settings!A7:B7`) serta memperbarui jam default posisi `Pickup` (`10:00–20:00`) dan `Magang` (`09:00–17:00`).
+  - **Label Status Kedatangan Detail (`computeArrivalStatusDetail`, `getArrivalStatusDisplay`):**
+    - Datang sebelum jam masuk jadwal posisi menampilkan `TEPAT WAKTU (Lebih Awal Xm)` (contoh Admin datang `07:30` → `TEPAT WAKTU (Lebih Awal 30m)`).
+    - Datang dalam rentang `jamMasuk` s.d. `jamMasuk + toleransi` (contoh Admin `08:00–08:10`) tetap `TEPAT WAKTU`.
+    - Melewati toleransi menghitung keterlambatan penuh dari jam masuk jadwal (contoh Admin `08:20` → `TELAT 20m`, `08:39` → `TELAT 39m`), sembari mempertahankan nilai kanonik `"TEPAT WAKTU"` / `"TELAT"` pada kolom sheet `Data_Absensi` agar filter dan rekap bulanan tetap kompatibel.
+  - **Tampilan Konsisten di Seluruh Alur:** Ditampilkan pada pratinjau form absen `DATANG`, notifikasi toast hasil absen, Riwayat Pegawai, Ringkasan Harian, Monitoring Kehadiran Owner, serta Koreksi Absensi & preview edit.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 91/91 skenario lolos (86 uji sebelumnya + 5 uji Arrival Status `AR-1`..`AR-5`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.11.1] — 3 Desember 2026
 - **SECURITY & UX — Phone Number Employee Authentication (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/App.tsx`, `EmployeeLogin.tsx`, `BiometricLogin.tsx`, `FaceLogin.tsx`, `ManajemenPegawaiTab.tsx`):**

@@ -15,8 +15,11 @@ import {
 import { toast } from 'sonner';
 import {
   addManualAbsensi,
+  computeLiveArrivalStatus,
+  DEFAULT_TOLERANSI_TELAT,
   deleteAbsensi,
   getAbsensiByDate,
+  getArrivalStatusDisplay,
   updateAbsensi
 } from '../api';
 import { AbsensiAuditRow, PegawaiSafe } from '../types/attendance';
@@ -74,6 +77,21 @@ function computePreviewCalc(
   const finalStatusMasuk =
     statusSelect && statusSelect !== 'AUTO' ? statusSelect : calcMasuk;
 
+  const statusMasukDetail =
+    statusSelect === 'AUTO' || !statusSelect
+      ? (inMin !== null
+          ? computeLiveArrivalStatus({
+              jamDatang,
+              jamMasukTarget: targetIn,
+              toleransiTelat
+            }).statusMasukDetail
+          : finalStatusMasuk)
+      : getArrivalStatusDisplay({
+          statusMasuk: finalStatusMasuk,
+          jamDatang,
+          jamMasukTarget: targetIn
+        });
+
   let totalJam = '-';
   let statusPulangLabel = 'BELUM PULANG';
   let invalidOrder = false;
@@ -97,6 +115,7 @@ function computePreviewCalc(
   return {
     totalJam,
     statusMasuk: finalStatusMasuk,
+    statusMasukDetail,
     statusPulangLabel,
     invalidOrder
   };
@@ -129,7 +148,7 @@ export default function KoreksiAbsensiTab({
   const [employees, setEmployees] = useState<PegawaiSafe[]>([]);
   const [apiOutlets, setApiOutlets] = useState<OutletOption[]>([]);
   const [apiPositions, setApiPositions] = useState<PositionOption[]>([]);
-  const [toleransiTelat, setToleransiTelat] = useState<number>(60);
+  const [toleransiTelat, setToleransiTelat] = useState<number>(DEFAULT_TOLERANSI_TELAT);
 
   // Modal Edit
   const [editTarget, setEditTarget] = useState<AbsensiAuditRow | null>(null);
@@ -573,7 +592,16 @@ export default function KoreksiAbsensiTab({
                               : 'text-emerald-700'
                           }`}
                         >
-                          {row.statusMasuk}
+                          {getArrivalStatusDisplay({
+                            statusMasuk: row.statusMasuk,
+                            statusMasukDetail: row.statusMasukDetail,
+                            jamDatang: row.jamDatang,
+                            jamMasukTarget:
+                              row.jamMasukTarget ||
+                              effectivePositions.find(
+                                (p) => p.name.trim().toLowerCase() === row.posisi.trim().toLowerCase()
+                              )?.jamMasuk
+                          })}
                         </div>
                         {!row.isCancelled && row.statusMasuk !== 'IZIN' && (
                           <div className="text-[11px] text-neutral-500 mt-0.5">
@@ -673,7 +701,16 @@ export default function KoreksiAbsensiTab({
                             : 'text-emerald-700'
                         }`}
                       >
-                        {row.statusMasuk}
+                        {getArrivalStatusDisplay({
+                          statusMasuk: row.statusMasuk,
+                          statusMasukDetail: row.statusMasukDetail,
+                          jamDatang: row.jamDatang,
+                          jamMasukTarget:
+                            row.jamMasukTarget ||
+                            effectivePositions.find(
+                              (p) => p.name.trim().toLowerCase() === row.posisi.trim().toLowerCase()
+                            )?.jamMasuk
+                        })}
                       </span>
                       {!row.isCancelled && row.statusMasuk !== 'IZIN' && (
                         <div className="text-[11px] text-neutral-500">{row.statusPulangLabel}</div>
@@ -868,7 +905,20 @@ export default function KoreksiAbsensiTab({
                       <span className="font-sans text-[10px] font-semibold text-neutral-500 block mb-1">
                         DATA LAMA
                       </span>
-                      <div>Masuk: {editTarget.jamDatang} ({editTarget.statusMasuk})</div>
+                      <div>
+                        Masuk: {editTarget.jamDatang} (
+                        {getArrivalStatusDisplay({
+                          statusMasuk: editTarget.statusMasuk,
+                          statusMasukDetail: editTarget.statusMasukDetail,
+                          jamDatang: editTarget.jamDatang,
+                          jamMasukTarget:
+                            editTarget.jamMasukTarget ||
+                            effectivePositions.find(
+                              (p) => p.name.trim().toLowerCase() === editTarget.posisi.trim().toLowerCase()
+                            )?.jamMasuk
+                        })}
+                        )
+                      </div>
                       <div>Pulang: {editTarget.jamPulang} ({editTarget.statusPulangLabel})</div>
                       <div>Durasi: {editTarget.totalJam}</div>
                     </div>
@@ -876,7 +926,7 @@ export default function KoreksiAbsensiTab({
                       <span className="font-sans text-[10px] font-semibold text-emerald-800 flex items-center gap-1 mb-1">
                         <ArrowRight className="w-3 h-3" /> DATA BARU
                       </span>
-                      <div>Masuk: {editJamDatang || '-'} ({editPreview.statusMasuk})</div>
+                      <div>Masuk: {editJamDatang || '-'} ({editPreview.statusMasukDetail})</div>
                       <div>Pulang: {editJamPulang || '-'} ({editPreview.statusPulangLabel})</div>
                       <div>Durasi: {editPreview.totalJam}</div>
                     </div>

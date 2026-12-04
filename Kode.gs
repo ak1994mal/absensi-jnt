@@ -1,8 +1,9 @@
-const BACKEND_VERSION = "2026-12-03-v2.11.1-phone-auth";
+const BACKEND_VERSION = "2026-12-03-v2.11.2-arrival-status-labels";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
 
+const DEFAULT_TOLERANSI_TELAT = 10;
 const DEFAULT_WORK_DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const ALLOWED_DAY_CODES = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 const ALLOWED_ABSENCE_STATUSES = ["LIBUR", "IZIN", "SAKIT", "ALPA"];
@@ -67,7 +68,8 @@ function getDeploymentInfo() {
       "webAuthnBiometric",
       "faceRecognitionAuth",
       "biometricLivenessGate",
-      "phoneNumberAuth"
+      "phoneNumberAuth",
+      "arrivalStatusDetail"
     ]
   };
 }
@@ -3875,14 +3877,168 @@ function getEffectiveWorkAssignment(employeeIdOrName, dateInput, ctx) {
 
 // ==================== SETTINGS & EXISTING MASTER HELPERS ====================
 
-// Baca toleransi telat (menit) dari sheet Settings!B7. Default 30 kalau kosong/tidak valid.
+// Baca toleransi telat (menit) dari sheet Settings!B7. Default 10 kalau kosong/tidak valid.
 function getToleransiTelat() {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName("Settings");
-  if (!sheet) return 30;
+  if (!sheet) return DEFAULT_TOLERANSI_TELAT;
   const val = sheet.getRange("B7").getValue();
   const num = parseInt(val, 10);
-  return isNaN(num) ? 30 : num;
+  return isNaN(num) ? DEFAULT_TOLERANSI_TELAT : Math.max(0, num);
+}
+
+function formatMinutesCompact(absMinutes) {
+  const mins = Math.max(0, Math.round(Number(absMinutes) || 0));
+  if (mins < 60) return mins + "m";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? (h + "j") : (h + "j " + m + "m");
+}
+
+/**
+ * Menghitung label detail status kedatangan dari jamDatang terhadap jamMasukTarget
+ * tanpa mengubah nilai kanonik statusMasuk ("TEPAT WAKTU" / "TELAT") di Sheet.
+ */
+function computeArrivalStatusDetail(jamDatang, jamMasukTarget, statusMasuk, isHoursActive) {
+  const canonical = String(statusMasuk || "").trim() || "-";
+  const upper = canonical.toUpperCase();
+  if (isHoursActive === false || !upper || upper === "-" || upper === "IZIN" || upper === "SAKIT" || upper === "LIBUR" || upper === "ALPA" || upper === "DIBATALKAN") {
+    return {
+      statusMasuk: canonical,
+      statusMasukDetail: canonical,
+      selisihMasukMenit: 0,
+      jamMasukTarget: isValidHHMM(jamMasukTarget) ? jamMasukTarget : "-"
+    };
+  }
+
+  const cleanDatang = parseSheetTime(jamDatang);
+  const cleanTarget = parseSheetTime(jamMasukTarget);
+  if (!isValidHHMM(cleanDatang) || !isValidHHMM(cleanTarget)) {
+    return {
+      statusMasuk: canonical,
+      statusMasukDetail: canonical,
+      selisihMasukMenit: 0,
+      jamMasukTarget: isValidHHMM(cleanTarget) ? cleanTarget : "-"
+    };
+  }
+
+  const datangMin = timeStrToMinutes(cleanDatang);
+  const targetMin = timeStrToMinutes(cleanTarget);
+  const diff = datangMin - targetMin;
+
+  let detail = canonical;
+  if (upper === "TELAT") {
+    detail = diff > 0 ? ("TELAT " + formatMinutesCompact(diff)) : "TELAT";
+  } else if (upper === "TEPAT WAKTU") {
+    detail = diff < 0 ? ("TEPAT WAKTU (Lebih Awal " + formatMinutesCompact(Math.abs(diff)) + ")") : "TEPAT WAKTU";
+  }
+
+  return {
+    statusMasuk: canonical,
+    statusMasukDetail: detail,
+    selisihMasukMenit: diff,
+    jamMasukTarget: cleanTarget
+  };
+}
+
+function buildArrivalTargetLookup(ss) {
+  const targetSs = ss || getSpreadsheet();
+  const enableGlobal = getEnableWorkHours(targetSs);
+  const posisiJamMasukMap = {};
+  const posisiEnabledMap = {};
+  const sheetPosisi = targetSs.getSheetByName("DataPosisi");
+  if (sheetPosisi) {
+    const pVals = sheetPosisi.getDataRange().getValues();
+    for (let i = 1; i < pVals.length; i++) {
+      const pName = normalizeTextKey(pVals[i][0]);
+      if (!pName) continue;
+      const jm = parseSheetTime(pVals[i][1]);
+      if (isValidHHMM(jm)) posisiJamMasukMap[pName] = jm;
+      const ev = pVals[i][3];
+      posisiEnabledMap[pName] = (ev === "" || ev === null || ev === undefined || ev === true || ev === "TRUE" || ev === "true" || ev === "ON" || ev === "on");
+    }
+  }
+
+  const snapByDateAndName = {};
+  const snapRows = readAllSnapshotRows(targetSs);
+  for (let i = 0; i < snapRows.length; i++) {
+    const s = snapRows[i];
+    const key = s.tanggal + "|" + normalizeTextKey(s.nama);
+    if (!snapByDateAndName[key]) snapByDateAndName[key] = [];
+    snapByDateAndName[key].push(s);
+  }
+
+  const jadwalByDateAndName = {};
+  const jadwalRows = readAllJadwalHarianRows(targetSs);
+  for (let i = 0; i < jadwalRows.length; i++) {
+    const j = jadwalRows[i];
+    if (j.statusJadwal !== "DIJADWALKAN") continue;
+    const key = j.tanggal + "|" + normalizeTextKey(j.nama);
+    if (!jadwalByDateAndName[key]) jadwalByDateAndName[key] = [];
+    jadwalByDateAndName[key].push(j);
+  }
+
+  const penempatanByName = {};
+  const penRows = readAllPenempatanRows(targetSs);
+  for (let i = 0; i < penRows.length; i++) {
+    const p = penRows[i];
+    const key = normalizeTextKey(p.nama);
+    if (!penempatanByName[key]) penempatanByName[key] = [];
+    penempatanByName[key].push(p);
+  }
+
+  return {
+    enableGlobal: enableGlobal,
+    posisiJamMasukMap: posisiJamMasukMap,
+    posisiEnabledMap: posisiEnabledMap,
+    snapByDateAndName: snapByDateAndName,
+    jadwalByDateAndName: jadwalByDateAndName,
+    penempatanByName: penempatanByName
+  };
+}
+
+function resolveRowArrivalTargetFromLookup(lookup, tanggalDmy, nama, outlet, posisi, jamDatang) {
+  const posKey = normalizeTextKey(posisi || "Admin");
+  const posEnabled = lookup.posisiEnabledMap.hasOwnProperty(posKey) ? lookup.posisiEnabledMap[posKey] : true;
+  const isHoursActive = lookup.enableGlobal && posEnabled;
+  let jamMasukTarget = lookup.posisiJamMasukMap[posKey] || "08:00";
+
+  const normNama = normalizeTextKey(nama);
+  const normOut = outlet && outlet !== "-" ? normalizeOutletKey(outlet) : "";
+  const cleanJd = parseSheetTime(jamDatang);
+  const dateNameKey = tanggalDmy + "|" + normNama;
+
+  const snaps = lookup.snapByDateAndName[dateNameKey] || [];
+  let snap = (isValidHHMM(cleanJd))
+    ? snaps.find(function(s) {
+        return (!normOut || normalizeOutletKey(s.outlet) === normOut) && s.waktuDatang === cleanJd;
+      })
+    : null;
+  if (!snap && snaps.length > 0) {
+    snap = snaps.find(function(s) { return !normOut || normalizeOutletKey(s.outlet) === normOut; }) || snaps[0];
+  }
+  if (snap && isValidHHMM(snap.jamMasukEfektif)) {
+    return { jamMasukTarget: snap.jamMasukEfektif, isHoursActive: isHoursActive };
+  }
+
+  const jadwals = lookup.jadwalByDateAndName[dateNameKey] || [];
+  if (jadwals.length > 0) {
+    const jMatch = jadwals.find(function(j) { return !normOut || normalizeOutletKey(j.outletTarget) === normOut; }) || jadwals[0];
+    if (jMatch && isValidHHMM(jMatch.jamMasuk)) {
+      return { jamMasukTarget: jMatch.jamMasuk, isHoursActive: isHoursActive };
+    }
+  }
+
+  const ymd = toYmd(tanggalDmy);
+  const pens = lookup.penempatanByName[normNama] || [];
+  const activePen = pens.find(function(p) {
+    return p.status === "AKTIF" && (!ymd || ((!p.tanggalMulai || p.tanggalMulai <= ymd) && (!p.tanggalAkhir || p.tanggalAkhir >= ymd)));
+  });
+  if (activePen && isValidHHMM(activePen.jamMasuk)) {
+    jamMasukTarget = activePen.jamMasuk;
+  }
+
+  return { jamMasukTarget: jamMasukTarget, isHoursActive: isHoursActive };
 }
 
 // Baca status aktif aturan jam masuk/pulang dari sheet Settings!B8. Default true.
@@ -5524,6 +5680,15 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
     const anyLate = sortedHadirTxs.some(function(t) { return t.statusMasuk === "TELAT"; });
     const displayOutlet = (sortedHadirTxs[0] && sortedHadirTxs[0].outlet) || eff.outletEfektif || (absenceRec && absenceRec.outlet) || "-";
     const displayPosisiPenugasan = (sortedHadirTxs[0] && sortedHadirTxs[0].posisi) || eff.posisiPenugasan || (absenceRec && absenceRec.posisi) || "-";
+    const canonicalStatusMasuk = sortedHadirTxs[0] ? (anyLate ? "TELAT" : sortedHadirTxs[0].statusMasuk) : (statusKehadiran === "IZIN" || statusKehadiran === "SAKIT" ? statusKehadiran : "-");
+    const targetTxForArrival = sortedHadirTxs.find(function(t) { return t.statusMasuk === "TELAT"; }) || sortedHadirTxs[0] || null;
+    const isArrivalHoursActive = isPosisiHoursEnabled(displayPosisiPenugasan, ss);
+    const arrivalInfo = computeArrivalStatusDetail(
+      targetTxForArrival ? targetTxForArrival.jamDatang : "-",
+      eff.jamMasukEfektif || getJamMasukPosisi(displayPosisiPenugasan),
+      canonicalStatusMasuk,
+      isArrivalHoursActive
+    );
 
     rows.push({
       idPegawai: emp.idPegawai,
@@ -5538,7 +5703,9 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
       jamDatang: sortedHadirTxs[0] ? sortedHadirTxs[0].jamDatang : "-",
       jamPulang: latestTx ? latestTx.jamPulang : "-",
       totalJam: combinedTotalJam,
-      statusMasuk: sortedHadirTxs[0] ? (anyLate ? "TELAT" : sortedHadirTxs[0].statusMasuk) : (statusKehadiran === "IZIN" || statusKehadiran === "SAKIT" ? statusKehadiran : "-"),
+      statusMasuk: canonicalStatusMasuk,
+      statusMasukDetail: arrivalInfo.statusMasukDetail,
+      selisihMasukMenit: arrivalInfo.selisihMasukMenit,
       statusPulang: latestTx ? latestTx.statusPulang : "-",
       statusKehadiran: statusKehadiran,
       jenisPenugasan: eff.jenisPenugasan,
@@ -6043,10 +6210,17 @@ function processForm(data, authTokens) {
         jam
       ]);
       
-      logAudit("processForm", canonicalNama, "", "", "SUCCESS", { status: "DATANG", outlet: effectiveOutlet, statusMasuk: statusMasuk });
+      const arrivalInfo = computeArrivalStatusDetail(jam, jamMasukEfektif, statusMasuk, isHoursActive);
+
+      logAudit("processForm", canonicalNama, "", "", "SUCCESS", { status: "DATANG", outlet: effectiveOutlet, statusMasuk: statusMasuk, statusMasukDetail: arrivalInfo.statusMasukDetail });
       return {
         status: "success",
-        message: "Absen DATANG berhasil dicatat.",
+        message: "Absen DATANG berhasil dicatat (" + arrivalInfo.statusMasukDetail + ").",
+        jamDatang: jam,
+        jamMasukTarget: jamMasukEfektif,
+        statusMasuk: statusMasuk,
+        statusMasukDetail: arrivalInfo.statusMasukDetail,
+        selisihMasukMenit: arrivalInfo.selisihMasukMenit,
         assignmentUsed: {
           outlet: effectiveOutlet,
           posisiPenugasan: effectivePosisi,
@@ -6272,9 +6446,9 @@ function getSettings() {
     requireLocation = requireLocationVal === true || requireLocationVal === "TRUE" || requireLocationVal === "true";
   }
 
-  // toleransiTelat dari B7 (baris 7, kolom 2 -> index [6][1])
-  const toleransiVal = settingsValues[6] ? parseInt(settingsValues[6][1], 10) : 30;
-  const toleransiTelat = isNaN(toleransiVal) ? 30 : toleransiVal;
+  // toleransiTelat dari B7 (baris 7, kolom 2 -> index [6][1]). Default 10 menit.
+  const toleransiVal = settingsValues[6] ? parseInt(settingsValues[6][1], 10) : DEFAULT_TOLERANSI_TELAT;
+  const toleransiTelat = isNaN(toleransiVal) ? DEFAULT_TOLERANSI_TELAT : Math.max(0, toleransiVal);
 
   // enableWorkHours dari B8 (baris 8, kolom 2 -> index [7][1])
   let enableWorkHours = true;
@@ -6312,8 +6486,8 @@ function getSettings() {
     positions = [
       { name: "Admin", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
       { name: "Admin (Training)", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
-      { name: "Pickup", jamMasuk: "14:00", jamPulang: "22:00", enabled: true },
-      { name: "Magang", jamMasuk: "08:00", jamPulang: "17:00", enabled: true }
+      { name: "Pickup", jamMasuk: "10:00", jamPulang: "20:00", enabled: true },
+      { name: "Magang", jamMasuk: "09:00", jamPulang: "17:00", enabled: true }
     ];
   }
   
@@ -6379,7 +6553,7 @@ function saveSettings(data, ownerToken) {
   const rawToleransi = data.toleransiTelat !== undefined ? data.toleransiTelat : data.toleransi_telat;
   if (rawToleransi !== undefined) {
     const val = parseInt(rawToleransi, 10);
-    const toleransi = isNaN(val) ? 30 : Math.max(0, val);
+    const toleransi = isNaN(val) ? DEFAULT_TOLERANSI_TELAT : Math.max(0, val);
     sheet.getRange("A7").setValue("toleransi_telat");
     sheet.getRange("B7").setValue(toleransi);
   }
@@ -6498,6 +6672,7 @@ function getRiwayat(nama, authOrToken) {
   const displayValues = sheet.getDataRange().getDisplayValues();
   const normNama = normalizeTextKey(targetNama);
   const absenceRows = readAllKetidakhadiranRows(ss);
+  const arrivalLookup = buildArrivalTargetLookup(ss);
   
   const riwayat = [];
   
@@ -6528,6 +6703,9 @@ function getRiwayat(nama, authOrToken) {
         }
       }
 
+      const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, tglParsed, values[i][1], values[i][3], values[i][2], jamDatangParsed);
+      const arrivalInfo = computeArrivalStatusDetail(jamDatangParsed, targetInfo.jamMasukTarget, values[i][7], targetInfo.isHoursActive);
+
       riwayat.push({
         tanggal: tglParsed,
         nama: values[i][1],
@@ -6537,6 +6715,9 @@ function getRiwayat(nama, authOrToken) {
         jamPulang: jamPulangParsed,
         totalJam: values[i][6],
         statusMasuk: values[i][7],
+        statusMasukDetail: arrivalInfo.statusMasukDetail,
+        selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+        jamMasukTarget: arrivalInfo.jamMasukTarget,
         statusPulang: values[i][8],
         lokasiDatang: values[i][9],
         lokasiPulang: values[i][10],
@@ -6567,6 +6748,7 @@ function getRingkasanHarian(paramTanggal, ownerToken, employeeToken) {
   const sheet = ss.getSheetByName("Data_Absensi");
   const targetDate = toDmy(paramTanggal) || getJakartaDateStr();
   const ctx = buildAssignmentContext(ss, targetDate);
+  const arrivalLookup = buildArrivalTargetLookup(ss);
 
   const ringkasan = [];
   if (sheet) {
@@ -6601,6 +6783,9 @@ function getRingkasanHarian(paramTanggal, ownerToken, employeeToken) {
           }
         }
 
+        const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, rowDate, values[i][1], values[i][3], values[i][2], jamDatangParsed);
+        const arrivalInfo = computeArrivalStatusDetail(jamDatangParsed, targetInfo.jamMasukTarget, values[i][7], targetInfo.isHoursActive);
+
         ringkasan.push({
           tanggal: rowDate,
           nama: values[i][1],
@@ -6610,6 +6795,9 @@ function getRingkasanHarian(paramTanggal, ownerToken, employeeToken) {
           jamPulang: jamPulangParsed,
           totalJam: values[i][6],
           statusMasuk: values[i][7],
+          statusMasukDetail: arrivalInfo.statusMasukDetail,
+          selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+          jamMasukTarget: arrivalInfo.jamMasukTarget,
           statusPulang: values[i][8],
           lokasiDatang: values[i][9],
           lokasiPulang: values[i][10],
@@ -6910,6 +7098,7 @@ function getRiwayatBulan(nama, bulan, authOrToken) {
   const displayValues = sheet.getDataRange().getDisplayValues();
   const normNama = normalizeTextKey(targetNama);
   const absenceRows = readAllKetidakhadiranRows(ss);
+  const arrivalLookup = buildArrivalTargetLookup(ss);
   
   const riwayat = [];
   for (let i = 1; i < values.length; i++) {
@@ -6937,6 +7126,9 @@ function getRiwayatBulan(nama, bulan, authOrToken) {
         }
       }
 
+      const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, tgl, values[i][1], values[i][3], values[i][2], jamDatangParsed);
+      const arrivalInfo = computeArrivalStatusDetail(jamDatangParsed, targetInfo.jamMasukTarget, values[i][7], targetInfo.isHoursActive);
+
       riwayat.push({
         tanggal: tgl,
         nama: values[i][1],
@@ -6946,6 +7138,9 @@ function getRiwayatBulan(nama, bulan, authOrToken) {
         jamPulang: jamPulangParsed,
         totalJam: values[i][6],
         statusMasuk: values[i][7],
+        statusMasukDetail: arrivalInfo.statusMasukDetail,
+        selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+        jamMasukTarget: arrivalInfo.jamMasukTarget,
         statusPulang: values[i][8],
         lokasiDatang: values[i][9],
         lokasiPulang: values[i][10],
@@ -7063,7 +7258,7 @@ function recalculateAttendanceStatus(jamDatang, jamPulang, jamMasukTarget, jamPu
   const cleanPulang = parseSheetTime(jamPulang);
   const targetIn = isValidHHMM(jamMasukTarget) ? jamMasukTarget : "08:00";
   const targetOut = isValidHHMM(jamPulangTarget) ? jamPulangTarget : "20:00";
-  const tol = (typeof toleransiTelat === "number" && !isNaN(toleransiTelat)) ? toleransiTelat : 60;
+  const tol = (typeof toleransiTelat === "number" && !isNaN(toleransiTelat)) ? Math.max(0, toleransiTelat) : DEFAULT_TOLERANSI_TELAT;
 
   let statusMasuk = "TEPAT WAKTU";
   let statusMasukCode = "TEPAT_WAKTU";
@@ -7078,6 +7273,7 @@ function recalculateAttendanceStatus(jamDatang, jamPulang, jamMasukTarget, jamPu
       statusMasukCode = "TELAT";
     }
   }
+  const arrivalInfo = computeArrivalStatusDetail(cleanDatang, targetIn, statusMasuk, true);
 
   if (!cleanPulang || cleanPulang === "-") {
     return {
@@ -7088,6 +7284,9 @@ function recalculateAttendanceStatus(jamDatang, jamPulang, jamMasukTarget, jamPu
       totalMenit: 0,
       statusMasuk: statusMasuk,
       statusMasukCode: statusMasukCode,
+      statusMasukDetail: arrivalInfo.statusMasukDetail,
+      selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+      jamMasukTarget: arrivalInfo.jamMasukTarget,
       statusPulang: "-",
       statusPulangCode: "BELUM_PULANG",
       statusPulangLabel: "BELUM PULANG"
@@ -7105,6 +7304,9 @@ function recalculateAttendanceStatus(jamDatang, jamPulang, jamMasukTarget, jamPu
       totalMenit: 0,
       statusMasuk: statusMasuk,
       statusMasukCode: statusMasukCode,
+      statusMasukDetail: arrivalInfo.statusMasukDetail,
+      selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+      jamMasukTarget: arrivalInfo.jamMasukTarget,
       statusPulang: "-",
       statusPulangCode: "INVALID",
       statusPulangLabel: "INVALID"
@@ -7139,6 +7341,9 @@ function recalculateAttendanceStatus(jamDatang, jamPulang, jamMasukTarget, jamPu
     totalMenit: diffMin,
     statusMasuk: statusMasuk,
     statusMasukCode: statusMasukCode,
+    statusMasukDetail: arrivalInfo.statusMasukDetail,
+    selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+    jamMasukTarget: arrivalInfo.jamMasukTarget,
     statusPulang: statusPulang,
     statusPulangCode: statusPulangCode,
     statusPulangLabel: statusPulangLabel
@@ -7191,6 +7396,7 @@ function getAbsensiByDate(paramTanggal, outletFilter, searchQuery, ownerToken) {
 
   const rows = [];
   if (sheet) {
+    const arrivalLookup = buildArrivalTargetLookup(ss);
     const values = sheet.getDataRange().getValues();
     const displayValues = sheet.getDataRange().getDisplayValues();
     for (let i = 1; i < values.length; i++) {
@@ -7212,22 +7418,29 @@ function getAbsensiByDate(paramTanggal, outletFilter, searchQuery, ownerToken) {
         ? parseSheetTime(displayValues[i][5])
         : parseSheetTime(values[i][5]);
 
+      const posisiRow = String(values[i][2] || "").trim();
       const statusMasuk = String(values[i][7] || "").trim() || "-";
       const statusPulang = String(values[i][8] || "").trim() || "-";
       const editedBy = String(values[i][15] || "").trim();
       const editedAt = String(values[i][16] || "").trim();
       const originalSnapshot = String(values[i][17] || "").trim();
 
+      const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, rowDate, nama, rowOutlet, posisiRow, jamDatangParsed);
+      const arrivalInfo = computeArrivalStatusDetail(jamDatangParsed, targetInfo.jamMasukTarget, statusMasuk, targetInfo.isHoursActive);
+
       rows.push({
         rowIndex: i + 1,
         tanggal: rowDate,
         nama: nama,
-        posisi: String(values[i][2] || "").trim(),
+        posisi: posisiRow,
         outlet: rowOutlet || "-",
         jamDatang: jamDatangParsed,
         jamPulang: jamPulangParsed,
         totalJam: String(values[i][6] || "-"),
         statusMasuk: statusMasuk,
+        statusMasukDetail: arrivalInfo.statusMasukDetail,
+        selisihMasukMenit: arrivalInfo.selisihMasukMenit,
+        jamMasukTarget: arrivalInfo.jamMasukTarget,
         statusPulang: statusPulang,
         statusPulangLabel: getPulangDisplayLabel(jamPulangParsed, statusPulang),
         lokasiDatang: String(values[i][9] || "-"),
@@ -7410,6 +7623,7 @@ function updateAbsensi(data, ownerToken) {
     sheet.getRange(rowIndex, 15).setValue(finalKetPulang);
 
     const audit = logAuditTrail(sheet, rowIndex, oldData, newData, auth.ownerName, "UPDATE", cleanAlasan);
+    const updatedArrivalInfo = computeArrivalStatusDetail(newJamDatang, targets.jamMasukTarget, finalStatusMasuk, isPosisiHoursEnabled(oldPosisi, ss));
 
     return {
       status: "success",
@@ -7424,6 +7638,9 @@ function updateAbsensi(data, ownerToken) {
         jamPulang: newJamPulang,
         totalJam: finalTotalJam,
         statusMasuk: finalStatusMasuk,
+        statusMasukDetail: updatedArrivalInfo.statusMasukDetail,
+        selisihMasukMenit: updatedArrivalInfo.selisihMasukMenit,
+        jamMasukTarget: updatedArrivalInfo.jamMasukTarget,
         statusPulang: finalStatusPulang,
         statusPulangLabel: getPulangDisplayLabel(newJamPulang, finalStatusPulang),
         keteranganDatang: finalKetDatang,
@@ -7658,6 +7875,8 @@ function addManualAbsensi(data, ownerToken) {
       parsedJamDatang
     ]);
 
+    const manualArrivalInfo = computeArrivalStatusDetail(parsedJamDatang, targets.jamMasukTarget, finalStatusMasuk, isPosisiHoursEnabled(canonicalPosisi, ss));
+
     return {
       status: "success",
       message: "Absensi manual untuk " + emp.nama + " (" + targetDmy + ") berhasil ditambahkan.",
@@ -7672,6 +7891,9 @@ function addManualAbsensi(data, ownerToken) {
         jamPulang: parsedJamPulang,
         totalJam: recalc.totalJam,
         statusMasuk: finalStatusMasuk,
+        statusMasukDetail: manualArrivalInfo.statusMasukDetail,
+        selisihMasukMenit: manualArrivalInfo.selisihMasukMenit,
+        jamMasukTarget: manualArrivalInfo.jamMasukTarget,
         statusPulang: recalc.statusPulang,
         statusPulangLabel: getPulangDisplayLabel(parsedJamPulang, recalc.statusPulang),
         keteranganDatang: ketDatang,

@@ -19,6 +19,7 @@ import {
   cancelKetidakhadiranApi,
   closeDailyAttendanceApi,
   fetchKehadiranHarianApi,
+  getArrivalStatusDisplay,
   saveKetidakhadiranApi,
   updateKetidakhadiranApi
 } from '../api';
@@ -495,8 +496,19 @@ export default function KehadiranPegawaiTab({
                     <td className="px-4 py-3 text-neutral-800 max-w-[200px] whitespace-normal">{row.outlet || '-'}</td>
                     <td className="px-4 py-3 font-mono tabular-nums">
                       <div className="font-semibold text-neutral-900">{row.jamDatang}</div>
-                      {row.statusMasuk === 'TELAT' && (
-                        <span className="text-[10px] font-bold text-red-700">TELAT</span>
+                      {row.statusKehadiran === 'HADIR' && row.jamDatang && row.jamDatang !== '-' && (
+                        <span
+                          className={`inline-block mt-0.5 text-[10px] font-sans font-bold ${
+                            row.statusMasuk === 'TELAT' ? 'text-red-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {getArrivalStatusDisplay({
+                            statusMasuk: row.statusMasuk,
+                            statusMasukDetail: row.statusMasukDetail,
+                            jamDatang: row.jamDatang,
+                            jamMasukTarget: row.jamMasukJadwal
+                          })}
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-3 font-mono tabular-nums">
@@ -581,6 +593,20 @@ export default function KehadiranPegawaiTab({
                   <div>
                     <span className="text-[10px] font-sans text-neutral-500 block">Masuk</span>
                     <span className="font-bold">{row.jamDatang}</span>
+                    {row.statusKehadiran === 'HADIR' && row.jamDatang && row.jamDatang !== '-' && (
+                      <span
+                        className={`block text-[10px] font-sans font-bold mt-0.5 ${
+                          row.statusMasuk === 'TELAT' ? 'text-red-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {getArrivalStatusDisplay({
+                          statusMasuk: row.statusMasuk,
+                          statusMasukDetail: row.statusMasukDetail,
+                          jamDatang: row.jamDatang,
+                          jamMasukTarget: row.jamMasukJadwal
+                        })}
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] font-sans text-neutral-500 block">Pulang</span>
@@ -648,7 +674,24 @@ export default function KehadiranPegawaiTab({
               <div><span className="text-neutral-500 block">Posisi Permanen</span><strong>{detailRow.posisiPermanen}</strong></div>
               <div><span className="text-neutral-500 block">Posisi Penugasan</span><strong className="text-[#cc0000]">{detailRow.posisiPenugasan}</strong></div>
               <div><span className="text-neutral-500 block">Jadwal Kerja</span><strong className="font-mono">{detailRow.jamMasukJadwal} – {detailRow.jamPulangJadwal}</strong></div>
-              <div><span className="text-neutral-500 block">Absen Aktual</span><strong className="font-mono">{detailRow.jamDatang} – {detailRow.jamPulang}</strong></div>
+              <div>
+                <span className="text-neutral-500 block">Absen Aktual</span>
+                <strong className="font-mono">{detailRow.jamDatang} – {detailRow.jamPulang}</strong>
+                {detailRow.statusKehadiran === 'HADIR' && detailRow.jamDatang && detailRow.jamDatang !== '-' && (
+                  <span
+                    className={`block text-[10px] font-bold mt-0.5 ${
+                      detailRow.statusMasuk === 'TELAT' ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {getArrivalStatusDisplay({
+                      statusMasuk: detailRow.statusMasuk,
+                      statusMasukDetail: detailRow.statusMasukDetail,
+                      jamDatang: detailRow.jamDatang,
+                      jamMasukTarget: detailRow.jamMasukJadwal
+                    })}
+                  </span>
+                )}
+              </div>
             </div>
             {detailRow.alasan && (
               <div className="p-2.5 bg-neutral-50 rounded border text-neutral-700">

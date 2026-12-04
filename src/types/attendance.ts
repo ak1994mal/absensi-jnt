@@ -177,6 +177,8 @@ export interface KehadiranHarianRow {
   jamPulang: string;
   totalJam: string;
   statusMasuk: string;
+  statusMasukDetail?: string;
+  selisihMasukMenit?: number;
   statusPulang: string;
   statusKehadiran: StatusKehadiranHarian;
   jenisPenugasan: JenisPenugasan;
@@ -231,6 +233,9 @@ export interface AbsensiAuditRow {
   jamPulang: string;
   totalJam: string;
   statusMasuk: string;
+  statusMasukDetail?: string;
+  selisihMasukMenit?: number;
+  jamMasukTarget?: string;
   statusPulang: string;
   statusPulangLabel: string;
   lokasiDatang: string;

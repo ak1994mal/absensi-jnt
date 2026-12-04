@@ -35,7 +35,10 @@ import {
   fetchPegawaiDetailApi,
   fetchRingkasanHarianApi,
   fetchLaporanBulananApi,
-  DEFAULT_OFFLINE_SETTINGS
+  DEFAULT_OFFLINE_SETTINGS,
+  DEFAULT_TOLERANSI_TELAT,
+  computeLiveArrivalStatus,
+  getArrivalStatusDisplay
 } from './api';
 import { EffectiveWorkAssignment, EmployeeSession, KehadiranHarianRow, KehadiranSummaryStats } from './types/attendance';
 
@@ -351,8 +354,8 @@ export type PositionConfig = {
 export const DEFAULT_POSITIONS: PositionConfig[] = [
   { name: "Admin", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
   { name: "Admin (Training)", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
-  { name: "Pickup", jamMasuk: "14:00", jamPulang: "22:00", enabled: true },
-  { name: "Magang", jamMasuk: "08:00", jamPulang: "17:00", enabled: true }
+  { name: "Pickup", jamMasuk: "10:00", jamPulang: "20:00", enabled: true },
+  { name: "Magang", jamMasuk: "09:00", jamPulang: "17:00", enabled: true }
 ];
 
 export const cleanTimeString = (val: any, fallback: string = "08:00"): string => {
@@ -544,7 +547,7 @@ export default function App() {
   const [editingPosisiIndex, setEditingPosisiIndex] = useState<number | null>(null);
   const [editingPosisiValue, setEditingPosisiValue] = useState("");
   const [toleransiTelatInput, setToleransiTelatInput] = useState<string>(() => {
-    return String(settingsData?.toleransiTelat ?? settingsData?.toleransi_telat ?? 30);
+    return String(settingsData?.toleransiTelat ?? settingsData?.toleransi_telat ?? DEFAULT_TOLERANSI_TELAT);
   });
   const [faceThresholdInput, setFaceThresholdInput] = useState<string>(() => {
     const raw = settingsData?.faceRecognitionThreshold ?? settingsData?.face_recognition_threshold ?? 0.6;
@@ -794,33 +797,35 @@ export default function App() {
     };
   };
 
-  const checkIfLate = () => {
-    if (keterangan !== "DATANG" || !posisi) return false;
+  const getArrivalInfoForForm = () => {
+    if (keterangan !== "DATANG" || !posisi) {
+      return {
+        statusMasuk: 'TEPAT WAKTU' as const,
+        statusMasukDetail: 'TEPAT WAKTU',
+        isLate: false,
+        selisihMenit: 0,
+        jamMasukTarget: '',
+        toleransi: DEFAULT_TOLERANSI_TELAT,
+        hoursActive: false
+      };
+    }
 
-    // Cek toggle master aturan jam masuk & pulang
     const rawHours = settingsData?.enableWorkHours;
     const workHoursActive = rawHours === true || rawHours === 'TRUE' || rawHours === 'true' || rawHours === undefined || rawHours === null;
-    if (!workHoursActive) return false;
-
     const { posisiConfig, jamMasuk } = getEffectiveHoursForPosisi(posisi);
-    if (posisiConfig && posisiConfig.enabled === false) return false;
-
-    const totalMinutes = getJakartaMinutes();
-
-    const matchMasuk = jamMasuk.match(/^(\d{1,2}):(\d{2})$/);
-    const jm = matchMasuk ? parseInt(matchMasuk[1], 10) : 8;
-    const mm = matchMasuk ? parseInt(matchMasuk[2], 10) : 0;
-    const jamMasukMenit = jm * 60 + mm;
-    const toleransi = settingsData?.toleransiTelat ?? settingsData?.toleransi_telat ?? 60;
-    const batasToleransiMenit = jamMasukMenit + toleransi;
-
-    // Sesuai aturan Toleransi Keterlambatan:
-    // Sampai dengan jamMasuk + toleransi (inclusive) adalah TEPAT WAKTU / NORMAL.
-    return totalMinutes > batasToleransiMenit;
+    const posHoursActive = workHoursActive && !(posisiConfig && posisiConfig.enabled === false);
+    const toleransi = settingsData?.toleransiTelat ?? settingsData?.toleransi_telat ?? DEFAULT_TOLERANSI_TELAT;
+    const calc = computeLiveArrivalStatus({
+      jamDatang: getJakartaTimeStr(),
+      jamMasukTarget: jamMasuk,
+      toleransiTelat: toleransi,
+      isHoursActive: posHoursActive
+    });
+    return { ...calc, jamMasukTarget: jamMasuk, toleransi, hoursActive: posHoursActive };
   };
 
-
-  const isLate = checkIfLate();
+  const arrivalFormStatus = getArrivalInfoForForm();
+  const isLate = arrivalFormStatus.isLate;
 
   const checkIfEarlyLeave = () => {
     if (keterangan !== "PULANG" || !posisi) return false;
@@ -917,7 +922,7 @@ export default function App() {
         d.gasUrl = (d.gasUrl && typeof d.gasUrl === 'string') ? d.gasUrl.trim() : "";
         const rawTol = d.toleransiTelat !== undefined ? d.toleransiTelat : d.toleransi_telat;
         const parsedTol = parseInt(rawTol, 10);
-        d.toleransiTelat = isNaN(parsedTol) ? 30 : parsedTol;
+        d.toleransiTelat = isNaN(parsedTol) ? DEFAULT_TOLERANSI_TELAT : Math.max(0, parsedTol);
         d.toleransi_telat = d.toleransiTelat;
         const rawFace = d.faceRecognitionThreshold !== undefined ? d.faceRecognitionThreshold : d.face_recognition_threshold;
         const parsedFace = parseFloat(rawFace);
@@ -1304,8 +1309,8 @@ export default function App() {
       const result = await sendSaveSettings({ 
         requireLocation: newStatus,
         enableWorkHours: workHoursActive,
-        toleransiTelat: settingsData?.toleransiTelat ?? 30,
-        toleransi_telat: settingsData?.toleransiTelat ?? 30,
+        toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+        toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
         outlets: settingsData?.outlets || [],
         positions: availablePositions
       });
@@ -1350,8 +1355,8 @@ export default function App() {
       const result = await sendSaveSettings({ 
         requireLocation: isCurrentlyReq,
         enableWorkHours: newStatus,
-        toleransiTelat: settingsData?.toleransiTelat ?? 30,
-        toleransi_telat: settingsData?.toleransiTelat ?? 30,
+        toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+        toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
         outlets: settingsData?.outlets || [],
         positions: availablePositions
       });
@@ -1397,8 +1402,8 @@ export default function App() {
       const result = await sendSaveSettings({ 
         requireLocation: isCurrentlyReq,
         enableWorkHours: workHoursActive,
-        toleransiTelat: settingsData?.toleransiTelat ?? 30,
-        toleransi_telat: settingsData?.toleransiTelat ?? 30,
+        toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+        toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
         outlets: updatedOutlets,
         positions: availablePositions
       });
@@ -1443,8 +1448,8 @@ export default function App() {
       const result = await sendSaveSettings({ 
         requireLocation: isCurrentlyReq,
         enableWorkHours: workHoursActive,
-        toleransiTelat: settingsData?.toleransiTelat ?? 30,
-        toleransi_telat: settingsData?.toleransiTelat ?? 30,
+        toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+        toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
         outlets: settingsData?.outlets || [],
         positions: updatedPositions
       });
@@ -1548,8 +1553,8 @@ export default function App() {
       const result = await sendSaveSettings({
         faceRecognitionThreshold: clamped,
         face_recognition_threshold: clamped,
-        toleransiTelat: settingsData?.toleransiTelat ?? 30,
-        toleransi_telat: settingsData?.toleransiTelat ?? 30,
+        toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+        toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
         requireLocation: isCurrentlyReq,
         enableWorkHours: workHoursActive,
         outlets: settingsData?.outlets || [],
@@ -1961,7 +1966,13 @@ export default function App() {
 
           if (result.status === 'success') {
             console.log(`[kirimAbsen] Berhasil mencatat absen:`, result);
-            toast.success(result.message);
+            const fallbackDetail = keterangan === 'DATANG' ? (result.statusMasukDetail || arrivalFormStatus.statusMasukDetail) : '';
+            const baseMsg = String(result.message || 'Absen berhasil dicatat.');
+            const toastMsg =
+              keterangan === 'DATANG' && fallbackDetail && !baseMsg.includes(fallbackDetail)
+                ? `${baseMsg} (${fallbackDetail})`
+                : baseMsg;
+            toast.success(toastMsg);
             setImageBase64(""); // reset photo
             setBuktiFeishuBase64("");
             setIsFeishuOpen(false);
@@ -2450,12 +2461,36 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                
+                {keterangan === 'DATANG' && posisi && arrivalFormStatus.hoursActive && (
+                  <div
+                    className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      isLate
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-semibold">Jadwal Masuk {posisi}:</span>{' '}
+                      <span className="font-mono font-bold">{arrivalFormStatus.jamMasukTarget}</span>{' '}
+                      <span className="text-[11px] opacity-80">
+                        (Toleransi {arrivalFormStatus.toleransi}m)
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold text-[11px] ${
+                        isLate ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {arrivalFormStatus.statusMasukDetail}
+                    </span>
+                  </div>
+                )}
+
                 {/* Alasan Telat */}
                 {isLate && (
                   <div className="animate-in fade-in slide-in-from-top-2 duration-300">
                     <label className="block text-sm font-semibold text-neutral-700 mb-1">
-                      Keterangan Telat <span className="text-red-500">*</span>
+                      Keterangan Telat ({arrivalFormStatus.statusMasukDetail}) <span className="text-red-500">*</span>
                     </label>
                     <input 
                       type="text" 
@@ -2762,7 +2797,12 @@ export default function App() {
                         <div className="flex flex-col gap-1 items-start">
                           <span className="font-mono font-bold text-neutral-800 text-sm">{r.jamDatang || '-'}</span>
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${r.statusMasuk === 'TEPAT WAKTU' ? 'bg-green-100 text-green-700' : r.statusMasuk === 'TELAT' ? 'bg-red-100 text-red-700' : 'bg-neutral-100 text-neutral-700'}`}>
-                            {r.statusMasuk}
+                            {getArrivalStatusDisplay({
+                              statusMasuk: r.statusMasuk,
+                              statusMasukDetail: r.statusMasukDetail,
+                              jamDatang: r.jamDatang,
+                              jamMasukTarget: r.jamMasukTarget || getEffectiveHoursForPosisi(r.posisi).jamMasuk
+                            })}
                           </span>
                         </div>
                       </td>
@@ -3144,7 +3184,14 @@ export default function App() {
                             <div className="font-mono font-medium text-neutral-700">{row.jamDatang || "-"}</div>
                             <div className="mt-1 flex flex-col gap-1 items-start">
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${row.statusMasuk === 'TEPAT WAKTU' ? 'bg-green-100 text-green-700' : row.statusMasuk === 'TELAT' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>
-                                {row.statusMasuk || row.keterangan || "-"}
+                                {row.statusMasuk
+                                  ? getArrivalStatusDisplay({
+                                      statusMasuk: row.statusMasuk,
+                                      statusMasukDetail: row.statusMasukDetail,
+                                      jamDatang: row.jamDatang,
+                                      jamMasukTarget: row.jamMasukTarget || getEffectiveHoursForPosisi(row.posisi).jamMasuk
+                                    })
+                                  : (row.keterangan || "-")}
                               </span>
                               {(row.statusMasuk === 'TELAT' || row.keterangan === 'IZIN') && row.alasan && (
                                 <span className="bg-red-50 text-red-600 border border-red-100 text-[10px] px-2 py-1 rounded-md max-w-[150px] whitespace-normal italic">
@@ -3268,7 +3315,16 @@ export default function App() {
                           {row.keterangan === 'IZIN' ? (
                             <span className="px-2.5 py-1 rounded-md text-[10px] font-bold bg-blue-100 text-blue-700">IZIN</span>
                           ) : (
-                            <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold ${row.statusMasuk === 'TEPAT WAKTU' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{row.statusMasuk || '-'}</span>
+                            <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold ${row.statusMasuk === 'TEPAT WAKTU' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                              {row.statusMasuk
+                                ? getArrivalStatusDisplay({
+                                    statusMasuk: row.statusMasuk,
+                                    statusMasukDetail: row.statusMasukDetail,
+                                    jamDatang: row.jamDatang,
+                                    jamMasukTarget: row.jamMasukTarget || getEffectiveHoursForPosisi(row.posisi).jamMasuk
+                                  })
+                                : '-'}
+                            </span>
                           )}
                           {(row.statusMasuk === 'TELAT' || row.keterangan === 'IZIN') && row.alasan && (
                             <span className="bg-red-50 text-red-600 border border-red-100 text-[9px] px-2 py-1 rounded-md max-w-[120px] whitespace-normal italic text-right leading-tight">
@@ -3964,7 +4020,7 @@ export default function App() {
                             </p>
                           </div>
                           <span className="text-xs font-bold px-2 py-1 bg-amber-50 border border-amber-200 text-amber-900 rounded-md">
-                            {settingsData?.toleransiTelat ?? 30} menit
+                            {settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT} menit
                           </span>
                         </div>
                       </div>
@@ -4040,7 +4096,7 @@ export default function App() {
                                   </span>
                                 </div>
                                 <p className="text-xs text-neutral-600 mt-0.5">
-                                  Batas toleransi telat (menit) setelah jam masuk jadwal posisi sebelum sistem menolak absen datang.
+                                  Batas toleransi telat (menit) setelah jam masuk jadwal posisi agar status tetap TEPAT WAKTU (default 10 menit).
                                 </p>
                               </div>
                             </div>
@@ -4054,7 +4110,7 @@ export default function App() {
                                   onChange={(e) => setToleransiTelatInput(e.target.value)}
                                   onKeyDown={(e) => { if (e.key === 'Enter') handleSaveToleransiTelat(); }}
                                   className="w-16 font-extrabold text-center text-sm outline-none text-neutral-800"
-                                  placeholder="30"
+                                  placeholder="10"
                                 />
                                 <span className="text-xs font-bold text-neutral-500 ml-1">menit</span>
                               </div>
@@ -4447,7 +4503,14 @@ export default function App() {
                             </div>
                           </div>
                           <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold ${row.statusMasuk === 'TEPAT WAKTU' ? 'bg-green-100 text-green-700' : row.statusMasuk === 'TELAT' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>
-                            {row.statusMasuk || row.keterangan || "-"}
+                            {row.statusMasuk
+                              ? getArrivalStatusDisplay({
+                                  statusMasuk: row.statusMasuk,
+                                  statusMasukDetail: row.statusMasukDetail,
+                                  jamDatang: row.jamDatang,
+                                  jamMasukTarget: row.jamMasukTarget || getEffectiveHoursForPosisi(row.posisi).jamMasuk
+                                })
+                              : (row.keterangan || "-")}
                           </span>
                         </div>
 

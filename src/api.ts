@@ -115,11 +115,12 @@ export const DEFAULT_OFFLINE_PEGAWAI = [
   "M. Hari Yanto"
 ];
 
+export const DEFAULT_TOLERANSI_TELAT = 10;
+
 export const DEFAULT_OFFLINE_POSITIONS = [
   { name: "Admin", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
-  { name: "Pickup", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
-  { name: "Sprinter", jamMasuk: "08:00", jamPulang: "20:00", enabled: true },
-  { name: "Drop Point", jamMasuk: "08:00", jamPulang: "20:00", enabled: true }
+  { name: "Pickup", jamMasuk: "10:00", jamPulang: "20:00", enabled: true },
+  { name: "Magang", jamMasuk: "09:00", jamPulang: "17:00", enabled: true }
 ];
 
 export const DEFAULT_OFFLINE_OUTLETS: Array<{ nama: string; lat: number; lng: number; radius: number }> = [];
@@ -127,7 +128,7 @@ export const DEFAULT_OFFLINE_OUTLETS: Array<{ nama: string; lat: number; lng: nu
 export const DEFAULT_OFFLINE_SETTINGS = {
   requireLocation: true,
   enableWorkHours: true,
-  toleransiTelat: 60,
+  toleransiTelat: DEFAULT_TOLERANSI_TELAT,
   faceRecognitionThreshold: 0.6,
   face_recognition_threshold: 0.6,
   positions: DEFAULT_OFFLINE_POSITIONS,
@@ -712,3 +713,105 @@ export async function addManualAbsensi(data: {
 }) {
   return gasPost('addManualAbsensi', data, true, 20000);
 }
+
+// ==================== ARRIVAL STATUS & DURATION HELPERS ====================
+
+export function parseHHMMToMinutes(hhmm?: string | null): number | null {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = parseInt(m[1], 10);
+  const min = parseInt(m[2], 10);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+export function formatMinutesCompact(absMinutes: number): string {
+  const mins = Math.max(0, Math.round(Number(absMinutes) || 0));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h}j` : `${h}j ${m}m`;
+}
+
+export function computeLiveArrivalStatus(params: {
+  jamDatang?: string | null;
+  jamMasukTarget?: string | null;
+  toleransiTelat?: number;
+  isHoursActive?: boolean;
+}): {
+  statusMasuk: 'TEPAT WAKTU' | 'TELAT';
+  statusMasukDetail: string;
+  isLate: boolean;
+  selisihMenit: number;
+} {
+  const isHoursActive = params.isHoursActive !== false;
+  if (!isHoursActive) {
+    return { statusMasuk: 'TEPAT WAKTU', statusMasukDetail: 'TEPAT WAKTU', isLate: false, selisihMenit: 0 };
+  }
+  const datangMin = parseHHMMToMinutes(params.jamDatang);
+  const targetMin = parseHHMMToMinutes(params.jamMasukTarget);
+  if (datangMin === null || targetMin === null) {
+    return { statusMasuk: 'TEPAT WAKTU', statusMasukDetail: 'TEPAT WAKTU', isLate: false, selisihMenit: 0 };
+  }
+  const tol = typeof params.toleransiTelat === 'number' && !isNaN(params.toleransiTelat)
+    ? Math.max(0, params.toleransiTelat)
+    : DEFAULT_TOLERANSI_TELAT;
+  const diff = datangMin - targetMin;
+  if (datangMin > targetMin + tol) {
+    return {
+      statusMasuk: 'TELAT',
+      statusMasukDetail: `TELAT ${formatMinutesCompact(diff)}`,
+      isLate: true,
+      selisihMenit: diff
+    };
+  }
+  if (diff < 0) {
+    return {
+      statusMasuk: 'TEPAT WAKTU',
+      statusMasukDetail: `TEPAT WAKTU (Lebih Awal ${formatMinutesCompact(Math.abs(diff))})`,
+      isLate: false,
+      selisihMenit: diff
+    };
+  }
+  return { statusMasuk: 'TEPAT WAKTU', statusMasukDetail: 'TEPAT WAKTU', isLate: false, selisihMenit: diff };
+}
+
+export function getArrivalStatusDisplay(params: {
+  statusMasuk?: string | null;
+  statusMasukDetail?: string | null;
+  jamDatang?: string | null;
+  jamMasukTarget?: string | null;
+  isHoursActive?: boolean;
+}): string {
+  const detail = String(params.statusMasukDetail || '').trim();
+  if (detail) return detail;
+
+  const canonical = String(params.statusMasuk || '').trim() || '-';
+  const upper = canonical.toUpperCase();
+  if (
+    params.isHoursActive === false ||
+    !upper ||
+    upper === '-' ||
+    upper === 'IZIN' ||
+    upper === 'SAKIT' ||
+    upper === 'LIBUR' ||
+    upper === 'ALPA' ||
+    upper === 'DIBATALKAN'
+  ) {
+    return canonical;
+  }
+
+  const datangMin = parseHHMMToMinutes(params.jamDatang);
+  const targetMin = parseHHMMToMinutes(params.jamMasukTarget);
+  if (datangMin === null || targetMin === null) return canonical;
+
+  const diff = datangMin - targetMin;
+  if (upper === 'TELAT') {
+    return diff > 0 ? `TELAT ${formatMinutesCompact(diff)}` : 'TELAT';
+  }
+  if (upper === 'TEPAT WAKTU') {
+    return diff < 0 ? `TEPAT WAKTU (Lebih Awal ${formatMinutesCompact(Math.abs(diff))})` : 'TEPAT WAKTU';
+  }
+  return canonical;
+}
+

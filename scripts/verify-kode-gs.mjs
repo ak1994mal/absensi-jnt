@@ -1887,6 +1887,120 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(pnAuditText.includes('81234567890'), false, 'AuditLog must NEVER contain unmasked raw 81234567890');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH TESTS (86 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// ARRIVAL STATUS DETAIL & 10-MINUTE DEFAULT TOLERANCE TESTS (AR-1 .. AR-5)
+// ==================================================================================
+{
+  const arEnv = createGasEnv('2026-11-23T08:20:00+07:00', {
+    extraEmployees: [
+      ['Admin Satu', 'EMP201', 'a1@jnt.test', 'p', '081200000201', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Pickup Dua', 'EMP202', 'p2@jnt.test', 'p', '081200000202', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Magang Tiga', 'EMP203', 'm3@jnt.test', 'p', '081200000203', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  // Kosongkan toleransi_telat & requireLocation -> wajib default 10 menit; set posisi Pickup 10:00, Magang 09:00
+  arEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  arEnv.sheets.get('Settings').rows[6][1] = '';
+  arEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Pickup', '10:00', '20:00', 'TRUE'],
+    ['Magang', '09:00', '17:00', 'TRUE']
+  ];
+
+  // AR-1: Default tolerance is 10 minutes when Settings!B7 is empty
+  assert.equal(arEnv.ctx.getToleransiTelat(), 10, 'getToleransiTelat default must be 10 minutes');
+  assert.equal(arEnv.ctx.getSettings().data.toleransiTelat, 10, 'getSettings default toleransiTelat must be 10 minutes');
+
+  // AR-2: Admin 08:00 cases (07:30 early, 08:00-08:10 on time, 08:20 -> TELAT 20m, 08:39 -> TELAT 39m)
+  const r0730 = arEnv.ctx.recalculateAttendanceStatus('07:30', '-', '08:00', '20:00');
+  assert.equal(r0730.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(r0730.statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 30m)');
+
+  const r0800 = arEnv.ctx.recalculateAttendanceStatus('08:00', '-', '08:00', '20:00');
+  assert.equal(r0800.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(r0800.statusMasukDetail, 'TEPAT WAKTU');
+
+  const r0810 = arEnv.ctx.recalculateAttendanceStatus('08:10', '-', '08:00', '20:00');
+  assert.equal(r0810.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(r0810.statusMasukDetail, 'TEPAT WAKTU');
+
+  const r0820 = arEnv.ctx.recalculateAttendanceStatus('08:20', '-', '08:00', '20:00');
+  assert.equal(r0820.statusMasuk, 'TELAT');
+  assert.equal(r0820.statusMasukDetail, 'TELAT 20m');
+  assert.equal(r0820.selisihMasukMenit, 20);
+
+  const r0839 = arEnv.ctx.recalculateAttendanceStatus('08:39', '-', '08:00', '20:00');
+  assert.equal(r0839.statusMasuk, 'TELAT');
+  assert.equal(r0839.statusMasukDetail, 'TELAT 39m');
+
+  // AR-3: Multi-position processForm DATANG returns statusMasukDetail & preserves canonical sheet column H
+  const arOwnTok = arEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(arEnv.ctx.savePenempatan({ idPegawai: 'EMP201', nama: 'Admin Satu', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, arOwnTok).status, 'success');
+  assert.equal(arEnv.ctx.savePenempatan({ idPegawai: 'EMP202', nama: 'Pickup Dua', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Pickup', jamMasuk: '10:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, arOwnTok).status, 'success');
+  assert.equal(arEnv.ctx.savePenempatan({ idPegawai: 'EMP203', nama: 'Magang Tiga', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01' }, arOwnTok).status, 'success');
+
+  const tokAdmin = loginTestEmployee(arEnv, arOwnTok, 'Admin Satu', 'EMP201', '123456', 'ar', '081200000201');
+  const tokPickup = loginTestEmployee(arEnv, arOwnTok, 'Pickup Dua', 'EMP202', '123456', 'ar', '081200000202');
+  const tokMagang = loginTestEmployee(arEnv, arOwnTok, 'Magang Tiga', 'EMP203', '123456', 'ar', '081200000203');
+
+  arEnv.setTimeIso('2026-11-23T08:20:00+07:00'); // Admin 08:00 -> TELAT 20m
+  const pAdmin = arEnv.ctx.processForm({
+    nama: 'Admin Satu', idPegawai: 'EMP201', posisi: 'Admin',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: 'Macet', image: ''
+  }, { employeeToken: tokAdmin });
+  assert.equal(pAdmin.status, 'success', pAdmin.message);
+  assert.equal(pAdmin.statusMasuk, 'TELAT');
+  assert.equal(pAdmin.statusMasukDetail, 'TELAT 20m');
+  assert.match(pAdmin.message, /TELAT 20m/);
+
+  arEnv.setTimeIso('2026-11-23T10:10:00+07:00'); // Pickup 10:00 + 10m tol -> TEPAT WAKTU
+  const pPickup = arEnv.ctx.processForm({
+    nama: 'Pickup Dua', idPegawai: 'EMP202', posisi: 'Pickup',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokPickup });
+  assert.equal(pPickup.status, 'success', pPickup.message);
+  assert.equal(pPickup.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(pPickup.statusMasukDetail, 'TEPAT WAKTU');
+
+  arEnv.setTimeIso('2026-11-23T08:45:00+07:00'); // Magang 09:00 -> Lebih Awal 15m
+  const pMagang = arEnv.ctx.processForm({
+    nama: 'Magang Tiga', idPegawai: 'EMP203', posisi: 'Magang',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokMagang });
+  assert.equal(pMagang.status, 'success', pMagang.message);
+  assert.equal(pMagang.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(pMagang.statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 15m)');
+  assert.match(pMagang.message, /Lebih Awal 15m/);
+
+  // AR-4: Endpoints (getRiwayat, getRingkasanHarian, getKehadiranHarian, getAbsensiByDate) return statusMasukDetail while Data_Absensi col H stays canonical
+  const absRows = arEnv.sheets.get('Data_Absensi').rows.slice(1);
+  assert.equal(absRows.find((r) => r[1] === 'Admin Satu')[7], 'TELAT');
+  assert.equal(absRows.find((r) => r[1] === 'Magang Tiga')[7], 'TEPAT WAKTU');
+
+  const riwMagang = arEnv.ctx.getRiwayat('Magang Tiga', { employeeToken: tokMagang });
+  assert.equal(riwMagang.data[0].statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 15m)');
+
+  const ringkasanAr = arEnv.ctx.getRingkasanHarian('23/11/2026', arOwnTok);
+  assert.equal(ringkasanAr.data.find((r) => r.nama === 'Admin Satu').statusMasukDetail, 'TELAT 20m');
+  assert.equal(ringkasanAr.data.find((r) => r.nama === 'Magang Tiga').statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 15m)');
+
+  const kehAr = arEnv.ctx.getKehadiranHarian('23/11/2026', arOwnTok);
+  assert.equal(kehAr.data.find((r) => r.nama === 'Admin Satu').statusMasukDetail, 'TELAT 20m');
+  assert.equal(kehAr.data.find((r) => r.nama === 'Pickup Dua').statusMasukDetail, 'TEPAT WAKTU');
+
+  const absByDateAr = arEnv.ctx.getAbsensiByDate('23/11/2026', 'ALL', '', arOwnTok);
+  const adminRowIdx = absByDateAr.data.find((r) => r.nama === 'Admin Satu').rowIndex;
+  assert.equal(absByDateAr.data.find((r) => r.nama === 'Admin Satu').statusMasukDetail, 'TELAT 20m');
+
+  // AR-5: Owner updateAbsensi recalculates statusMasukDetail (08:20 -> 08:39 -> TELAT 39m)
+  const updAr = arEnv.ctx.updateAbsensi({ rowIndex: adminRowIdx, jamDatang: '08:39', status: 'AUTO', alasanKoreksi: 'Cek CCTV' }, arOwnTok);
+  assert.equal(updAr.status, 'success');
+  assert.equal(updAr.data.statusMasuk, 'TELAT');
+  assert.equal(updAr.data.statusMasukDetail, 'TELAT 39m');
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL TESTS (91 TOTAL) PASSED SUCCESSFULLY');
+
 
 
