@@ -2000,7 +2000,118 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(updAr.data.statusMasukDetail, 'TELAT 39m');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL TESTS (91 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// TABEL ANALISA KEHADIRAN MATRIKS TESTS (MX-1 .. MX-7)
+// ==================================================================================
+{
+  const mxEnv = createGasEnv('2026-11-10T08:00:00+07:00', {
+    extraEmployees: [
+      ['Ratu Devi', 'EMP301', 'ratu@jnt.test', 'p', '081200000301', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Budi Pickup', 'EMP302', 'budi@jnt.test', 'p', '081200000302', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  mxEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  mxEnv.sheets.get('Settings').rows[6][1] = '10';
+  mxEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Pickup', '10:00', '20:00', 'TRUE']
+  ];
+  const mxOwnTok = mxEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(mxEnv.ctx.savePenempatan({ idPegawai: 'EMP301', nama: 'Ratu Devi', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, mxOwnTok).status, 'success');
+  assert.equal(mxEnv.ctx.savePenempatan({ idPegawai: 'EMP302', nama: 'Budi Pickup', outlet: 'YZ_ MDP JAYANTI CIKANDE', posisi: 'Pickup', jamMasuk: '10:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, mxOwnTok).status, 'success');
+
+  // MX-1: Unauthenticated calls & GET token rejection
+  assert.equal(mxEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026 }, '').authRequired, true);
+  assert.equal(mxEnv.ctx.updateAbsensiMatriks({ nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'masuk', value: '08:05' }, '').authRequired, true);
+  assert.equal(mxEnv.ctx.exportLaporanBulananPDF({ bulan: 11, tahun: 2026 }, '').authRequired, true);
+  const getReject = JSON.parse(mxEnv.ctx.doGet({ parameter: { action: 'getLaporanBulananMatriks', ownerToken: mxOwnTok } }));
+  assert.equal(getReject.authRequired, true);
+
+  // MX-2: Inline masuk + pulang creation via POST doPost, historical & Sunday headers (Nov 2026 = 30 hari, Nov 1 = Minggu 'M')
+  const postIn = JSON.parse(mxEnv.ctx.doPost({
+    postData: { contents: JSON.stringify({ action: 'updateAbsensiMatriks', ownerToken: mxOwnTok, data: { nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'masuk', value: '08:20' } }) }
+  }));
+  assert.equal(postIn.status, 'success', postIn.message);
+  assert.equal(postIn.data.cell.statusKode, 'T');
+  assert.equal(postIn.data.cell.statusDetail, 'TELAT 20m');
+
+  // Invalid pulang < masuk rejected
+  const badOut = mxEnv.ctx.updateAbsensiMatriks({ nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'pulang', value: '07:50' }, mxOwnTok);
+  assert.equal(badOut.status, 'error');
+
+  // Valid pulang with lembur (08:20 -> 21:30 = 13j 10m -> 1j lembur)
+  const postOut = mxEnv.ctx.updateAbsensiMatriks({ nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'pulang', value: '21:30' }, mxOwnTok);
+  assert.equal(postOut.status, 'success', postOut.message);
+  assert.equal(postOut.data.cell.jamPulang, '21:30');
+  assert.equal(postOut.data.employeeRow.ringkasan.totalLembur, 1);
+  assert.equal(postOut.data.employeeRow.ringkasan.totalMenitTelat, 20);
+
+  // MX-3: Edit Jam Masuk while Jam Pulang already exists -> recalculates lateness & total hours
+  const editInOverOut = mxEnv.ctx.updateAbsensiMatriks({
+    nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'masuk', value: '07:45', confirmRecalculate: true
+  }, mxOwnTok);
+  assert.equal(editInOverOut.status, 'success', editInOverOut.message);
+  assert.equal(editInOverOut.data.cell.statusKode, 'H');
+  assert.equal(editInOverOut.data.cell.statusDetail, 'TEPAT WAKTU (Lebih Awal 15m)');
+  assert.equal(editInOverOut.data.employeeRow.ringkasan.totalMenitTelat, 0);
+  assert.equal(editInOverOut.data.employeeRow.ringkasan.terlambat, 0);
+
+  // MX-4: Matrix structure, Indonesian day headers, and outlet/posisi filtering
+  const matAll = mxEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026 }, mxOwnTok);
+  assert.equal(matAll.status, 'success');
+  assert.equal(matAll.data.jumlahHari, 30);
+  assert.equal(matAll.data.dayHeaders[0].hariSingkat, 'M');
+  assert.equal(matAll.data.dayHeaders[0].isSunday, true);
+  assert.equal(matAll.data.dayHeaders[1].hariSingkat, 'S');
+  assert.equal(matAll.data.dayHeaders[1].isSunday, false);
+  const ratuRow = matAll.data.pegawai.find((p) => p.nama === 'Ratu Devi');
+  assert.ok(ratuRow, 'Ratu Devi must be in matrix');
+  assert.equal(ratuRow.barisMasuk[1], '07:45');
+  assert.equal(ratuRow.barisPulang[1], '21:30');
+  assert.equal(ratuRow.statusPerTanggal[1], 'H');
+
+  const matFiltered = mxEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026, outlet: 'YZ_ MDP JAYANTI CIKANDE' }, mxOwnTok);
+  assert.equal(matFiltered.data.pegawai.length, 1);
+  assert.equal(matFiltered.data.pegawai[0].nama, 'Budi Pickup');
+
+  // MX-5: Status sync to DataKetidakhadiran (S) cancels active Data_Absensi presence row on same date
+  const setSakit = mxEnv.ctx.updateAbsensiMatriks({
+    nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'status', value: 'S', alasan: 'Demam tinggi'
+  }, mxOwnTok);
+  assert.equal(setSakit.status, 'success', setSakit.message);
+  assert.equal(setSakit.data.cell.statusKode, 'S');
+  assert.equal(setSakit.data.cell.jamMasuk, '-');
+  assert.equal(setSakit.data.employeeRow.ringkasan.hadir, 0);
+  assert.equal(setSakit.data.employeeRow.ringkasan.sakit, 1);
+  const ketRows = mxEnv.ctx.getKetidakhadiran('', '2026-11', 'Ratu Devi', '', mxOwnTok);
+  assert.equal(ketRows.data.length, 1);
+  assert.equal(ketRows.data[0].status, 'SAKIT');
+  const absActiveOnDate = mxEnv.sheets.get('Data_Absensi').rows.slice(1).filter((r) => r[1] === 'Ratu Devi' && String(r[7]).toUpperCase() !== 'DIBATALKAN');
+  assert.equal(absActiveOnDate.length, 0, 'Active Data_Absensi row must be DIBATALKAN when status changed to SAKIT');
+
+  // MX-6: Restoring status from S -> '-' clears DataKetidakhadiran cleanly; marking 'H' cancels absence & restores presence
+  const clearStatus = mxEnv.ctx.updateAbsensiMatriks({ nama: 'Ratu Devi', tanggal: '02/11/2026', field: 'status', value: '-' }, mxOwnTok);
+  assert.equal(clearStatus.status, 'success');
+  assert.equal(clearStatus.data.cell.statusKode, '-');
+  assert.equal(clearStatus.data.employeeRow.ringkasan.sakit, 0);
+  assert.equal(mxEnv.ctx.getKetidakhadiran('', '2026-11', 'Ratu Devi', '', mxOwnTok).data.length, 0);
+
+  const markT = mxEnv.ctx.updateAbsensiMatriks({ nama: 'Budi Pickup', tanggal: '03/11/2026', field: 'status', value: 'T' }, mxOwnTok);
+  assert.equal(markT.status, 'success', markT.message);
+  assert.equal(markT.data.cell.statusKode, 'T');
+  assert.equal(markT.data.employeeRow.ringkasan.terlambat, 1);
+
+  // MX-7: exportLaporanBulananPDF returns printable HTML and records AuditLog entry
+  const pdfRes = mxEnv.ctx.exportLaporanBulananPDF({ bulan: 11, tahun: 2026 }, mxOwnTok);
+  assert.equal(pdfRes.status, 'success');
+  assert.match(pdfRes.html, /TABEL ANALISA KEHADIRAN PEGAWAI/);
+  assert.match(pdfRes.html, /Ratu Devi/);
+  const mxLogs = mxEnv.ctx.getAuditLogs({ limit: 50 }, mxOwnTok);
+  assert.ok(mxLogs.data.some((l) => l.action === 'exportLaporanBulananPDF'), 'PDF export must be audited');
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 7 MATRIX TESTS (98 TOTAL) PASSED SUCCESSFULLY');
 
 
 

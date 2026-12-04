@@ -279,3 +279,77 @@ export interface AddManualAbsensiPayload {
   alasanManual: string;
 }
 
+export type MatrixStatusKode = 'H' | 'T' | 'S' | 'I' | 'A' | 'LIB' | '-';
+
+export interface MatrixDayHeader {
+  day: number;
+  tanggalDmy: string;
+  hariSingkat: 'M' | 'S' | 'R' | 'K' | 'J';
+  hariCode: DayCode;
+  isSunday: boolean;
+}
+
+export interface MatrixCellItem {
+  day: number;
+  tanggalDmy: string;
+  jamMasuk: string;
+  jamPulang: string;
+  statusKode: MatrixStatusKode;
+  statusDetail: string;
+  menitTelat: number;
+  jamMasukTarget?: string;
+  rowIndexAbsensi: number | null;
+  rowIndexKetidakhadiran: number | null;
+}
+
+export interface MatrixRingkasan {
+  hadir: number;
+  terlambat: number;
+  sakit: number;
+  izin: number;
+  alpa: number;
+  libur: number;
+  totalMenitKerja: number;
+  totalJamKerja: string;
+  totalLembur: number;
+  totalMenitTelat: number;
+}
+
+export interface MatrixPegawaiRow {
+  idPegawai: string;
+  nama: string;
+  posisi: string;
+  outlet: string;
+  barisMasuk: string[];
+  barisPulang: string[];
+  statusPerTanggal: MatrixStatusKode[];
+  cells: MatrixCellItem[];
+  ringkasan: MatrixRingkasan;
+}
+
+export interface MatrixBulananData {
+  bulan: number;
+  tahun: number;
+  periodeLabel: string;
+  jumlahHari: number;
+  dayHeaders: MatrixDayHeader[];
+  pegawai: MatrixPegawaiRow[];
+  grandTotal: MatrixRingkasan;
+  filterOptions?: {
+    outlets: string[];
+    positions: string[];
+  };
+}
+
+export interface UpdateAbsensiMatriksPayload {
+  idPegawai?: string;
+  nama: string;
+  tanggal: string;
+  field: 'masuk' | 'pulang' | 'status';
+  value: string;
+  alasan?: string;
+  confirmRecalculate?: boolean;
+  filterOutlet?: string;
+  filterPosisi?: string;
+}
+

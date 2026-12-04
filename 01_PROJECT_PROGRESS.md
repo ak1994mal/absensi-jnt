@@ -9,10 +9,10 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.11.2` (Arrival Status Detail & 10m Default Tolerance — Siap Deploy GAS & Vercel) |
+| **Versi Saat Ini** | `v2.12.0` (Tabel Analisa Kehadiran Matriks Bulanan & Edit Inline — Siap Deploy GAS & Vercel) |
 | **Terakhir Diperbarui** | 3 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 91/91) |
-| **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 98/98) |
+| **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
 
@@ -121,10 +121,10 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ## 📅 4. Rencana Fitur Selanjutnya (To Do)
 
 ### Jangka Pendek
-- [ ] **Ekspor Laporan ke Excel (.xlsx) / PDF:**
-  - Fitur unduh rekap absensi bulanan per outlet atau per pegawai ke format spreadsheet siap cetak untuk keperluan payroll.
-- [ ] **Filter Multi-Outlet di Dashboard Owner:**
-  - Kemampuan melihat performa kehadiran pegawai lintas outlet secara agregat dalam satu layar ringkasan.
+- [x] **Ekspor Laporan ke Excel (.xlsx) / PDF (`v2.12.0`):**
+  - Sub-tab **Tabel Analisa** menampilkan matriks bulanan dua baris (`Masuk` / `Pulang`) 1–31 dengan cetak PDF lanskap A4 (`@media print`) dan ekspor workbook Excel (`.xlsx`).
+- [x] **Filter Multi-Outlet di Dashboard Owner (`v2.12.0`):**
+  - Filter outlet & posisi terpasang di Ringkasan Harian dan Tabel Analisa Kehadiran.
 
 ### Jangka Menengah
 - [ ] **Notifikasi Telegram / WhatsApp Bot:**
@@ -134,6 +134,17 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.0] — 3 Desember 2026
+- **FEATURE & UX — Tabel Analisa Kehadiran (Matriks Bulanan 1–31 & Edit Inline) (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/index.css`, `src/components/TabelAnalisaKehadiran.tsx`, `src/App.tsx`):**
+  - **Backend POST Endpoints (`getLaporanBulananMatriks`, `updateAbsensiMatriks`, `exportLaporanBulananPDF`):**
+    - Seluruh endpoint matriks diamankan via `POST` dengan `ownerToken` di JSON body dan `LockService` + audit trail.
+    - Menghasilkan matriks 2 baris per pegawai (`Masuk` & `Pulang`) untuk tanggal `1–31` dengan inisial hari Indonesia (`M S S R K J S`), filter `outlet` & `posisi`, status detail historis (`TELAT 20m`, `TEPAT WAKTU (Lebih Awal 30m)`), serta ringkasan (`H`, `T`, `S`, `I`, `A`, `LIB`, `Total Jam Kerja`, `Total Lembur`, `Total Menit Telat`) + `grandTotal`.
+    - Pengubahan status sel ke `S`/`I`/`A`/`LIB` otomatis disinkronkan ke sheet `DataKetidakhadiran` sambil membatalkan (`DIBATALKAN`) baris hadir aktif di `Data_Absensi` pada tanggal tersebut; status `-` membatalkan catatan aktif secara bersih.
+  - **UI Matriks HRD & Ekspor (`TabelAnalisaKehadiran.tsx`, `src/index.css`):**
+    - Kolom kiri (`No.`, `Nama Pegawai`, `Posisi`, `Baris`) dan 3 baris header menempel (*sticky*); highlight hari Minggu abu-abu dan warna status semantik + badge eksplisit.
+    - Edit waktu `Masuk` / `Pulang` dan status inline dengan optimistic UI + rollback otomatis bila gagal, modal konfirmasi saat mengubah `Masuk` ketika `Pulang` sudah terisi, cetak PDF lanskap A4 (`@media print`), serta unduh workbook `.xlsx` via `xlsx`.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 98/98 skenario lolos (91 uji sebelumnya + 7 uji matriks `MX-1`..`MX-7`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.11.2] — 3 Desember 2026
 - **UX & ATTENDANCE LOGIC — Position-Aware Arrival Status Labels & 10m Default Tolerance (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/types/attendance.ts`, `src/App.tsx`, `KehadiranPegawaiTab.tsx`, `KoreksiAbsensiTab.tsx`):**

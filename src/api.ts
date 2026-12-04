@@ -669,6 +669,38 @@ export async function fetchLaporanBulananApi(bulan?: string) {
   return gasPost('getLaporanBulanan', { bulan }, true, 20000);
 }
 
+export async function getLaporanBulananMatriks(params: {
+  bulan: number | string;
+  tahun: number;
+  outlet?: string;
+  posisi?: string;
+}) {
+  return gasPost('getLaporanBulananMatriks', params, true, 25000);
+}
+
+export async function updateAbsensiMatriks(params: {
+  idPegawai?: string;
+  nama: string;
+  tanggal: string;
+  field: 'masuk' | 'pulang' | 'status';
+  value: string;
+  alasan?: string;
+  confirmRecalculate?: boolean;
+  filterOutlet?: string;
+  filterPosisi?: string;
+}) {
+  return gasPost('updateAbsensiMatriks', params, true, 25000);
+}
+
+export async function exportLaporanBulananPDF(params: {
+  bulan: number | string;
+  tahun: number;
+  outlet?: string;
+  posisi?: string;
+}) {
+  return gasPost('exportLaporanBulananPDF', params, true, 25000);
+}
+
 export async function getAbsensiByDate(params: { tanggal?: string; outlet?: string; search?: string } = {}) {
   return gasPost(
     'getAbsensiByDate',

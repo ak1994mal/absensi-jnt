@@ -1,1 +1,54 @@
 @import "tailwindcss";
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .matrix-print-wrapper {
+    overflow: visible !important;
+    max-height: none !important;
+    border: none !important;
+  }
+
+  .matrix-print-table {
+    font-size: 7.5px !important;
+    width: 100% !important;
+  }
+
+  .matrix-print-table th,
+  .matrix-print-table td {
+    position: static !important;
+    box-shadow: none !important;
+    padding: 1.5px 2px !important;
+  }
+
+  .matrix-print-table thead {
+    display: table-header-group !important;
+  }
+
+  .matrix-print-table tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+}
+
+.print-only {
+  display: none;
+}

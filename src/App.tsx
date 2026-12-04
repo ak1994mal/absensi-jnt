@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, MapPin, Send, AlertCircle, LocateFixed, CheckCircle2, FileImage, ClipboardList, History, Users, Bell, X, LogOut, RefreshCw, BarChart3, CalendarDays, Clock, ExternalLink, Store, Briefcase, Plus, Pencil, Trash2, Check, Globe, FileEdit, Shield, UserCheck, Fingerprint, ScanFace } from 'lucide-react';
+import { Camera, MapPin, Send, AlertCircle, LocateFixed, CheckCircle2, FileImage, ClipboardList, History, Users, Bell, X, LogOut, RefreshCw, BarChart3, CalendarDays, Clock, ExternalLink, Store, Briefcase, Plus, Pencil, Trash2, Check, Globe, FileEdit, Shield, UserCheck, Fingerprint, ScanFace, Table } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import OutletMapManager from './components/OutletMapManager';
 import ManajemenPegawaiTab from './components/ManajemenPegawaiTab';
@@ -10,6 +10,7 @@ import EmployeeLogin from './components/EmployeeLogin';
 import KeamananTab from './components/KeamananTab';
 import DaftarBiometric from './components/DaftarBiometric';
 import DaftarWajah from './components/DaftarWajah';
+import TabelAnalisaKehadiran from './components/TabelAnalisaKehadiran';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -505,7 +506,7 @@ export default function App() {
   const [laporanBulananOutlet, setLaporanBulananOutlet] = useState<any[]>([]);
   const [loadingLaporan, setLoadingLaporan] = useState(false);
   const [ownerView, setOwnerView] = useState<'harian' | 'kehadiran' | 'jadwal' | 'pegawai' | 'bulanan' | 'outlet' | 'settings' | 'koreksi' | 'keamanan'>('harian');
-  const [laporanBulananSubView, setLaporanBulananSubView] = useState<'pegawai' | 'outlet'>('pegawai');
+  const [laporanBulananSubView, setLaporanBulananSubView] = useState<'pegawai' | 'outlet' | 'matriks'>('pegawai');
   const [targetJamKerja, setTargetJamKerja] = useState<number>(12);
   const [laporanPosisiFilter, setLaporanPosisiFilter] = useState<'Semua' | 'Admin' | 'Pickup'>('Semua');
   const [laporanBulan, setLaporanBulan] = useState<string>(() => {
@@ -2222,7 +2223,7 @@ export default function App() {
 
 
   return (
-    <div className="min-h-screen bg-neutral-100 p-4 md:p-8 font-sans text-neutral-800 flex flex-col items-center">
+    <div className="min-h-screen bg-neutral-100 p-4 md:p-8 print:p-0 print:bg-white font-sans text-neutral-800 flex flex-col items-center">
       <Toaster position="top-center" richColors />
       
       {/* Reminder Absen Pulang */}
@@ -2230,7 +2231,7 @@ export default function App() {
 
 
       {/* Navigation Tabs */}
-      <div className="w-full max-w-sm mb-6 flex gap-3 p-1 bg-neutral-200/60 rounded-xl">
+      <div className="no-print w-full max-w-sm mb-6 flex gap-3 p-1 bg-neutral-200/60 rounded-xl">
         <button 
           onClick={() => setActiveTab('absen')}
           className={`flex-1 py-2.5 rounded-lg font-bold text-sm transition-all flex justify-center items-center gap-2 ${activeTab === 'absen' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-700'}`}
@@ -2838,8 +2839,8 @@ export default function App() {
 
       {/* PANEL OWNER */}
       {activeTab === 'owner' && (
-        <div className={`w-full ${isOwnerLoggedIn ? 'max-w-6xl' : 'max-w-3xl'} bg-white rounded-xl shadow-lg border border-neutral-200 overflow-hidden transition-all duration-300 animate-in fade-in`}>
-          <div className="bg-[#cc0000] p-4 text-center relative">
+        <div className={`w-full ${isOwnerLoggedIn ? 'max-w-6xl' : 'max-w-3xl'} print:max-w-none print:border-0 print:shadow-none bg-white rounded-xl shadow-lg border border-neutral-200 overflow-hidden transition-all duration-300 animate-in fade-in`}>
+          <div className="no-print bg-[#cc0000] p-4 text-center relative">
             <h1 className="text-xl font-bold text-white tracking-wide flex justify-center items-center gap-2">
               <Users className="w-6 h-6" />
               Halaman OWNER
@@ -2892,7 +2893,7 @@ export default function App() {
             <div className="p-4 md:p-6">
               
               {/* Owner Sub-Tabs */}
-              <div className="flex gap-1.5 mb-6 border-b border-neutral-200 pb-2 overflow-x-auto">
+              <div className="no-print flex gap-1.5 mb-6 border-b border-neutral-200 pb-2 overflow-x-auto">
                 <div className="flex gap-1.5 min-w-max">
                   <button 
                     onClick={() => setOwnerView('harian')}
@@ -3527,8 +3528,9 @@ export default function App() {
                   exit={{ opacity: 0, x: -15 }}
                   transition={{ duration: 0.2 }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="no-print flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="font-bold text-neutral-700 text-lg">Laporan Absensi</h2>
+                    {laporanBulananSubView !== 'matriks' && (
                     <div className="flex flex-wrap items-center gap-2">
                        <select
                          value={laporanPosisiFilter}
@@ -3553,7 +3555,9 @@ export default function App() {
                          Refresh
                        </button>
                     </div>
-                  </div>                  {errorLaporan && (
+                    )}
+                  </div>
+                  {laporanBulananSubView !== 'matriks' && errorLaporan && (
                     <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg flex items-center justify-between">
                       <span className="text-sm font-medium">{errorLaporan}</span>
                       <button onClick={() => fetchLaporanBulanan(laporanBulan)} className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 text-sm font-bold rounded transition">
@@ -3562,12 +3566,12 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Sub-Tabs: Pegawai vs Outlet */}
-                  <div className="flex bg-neutral-100 p-1 rounded-lg w-fit mb-5 font-sans border border-neutral-200">
+                  {/* Sub-Tabs: Pegawai vs Outlet vs Tabel Analisa */}
+                  <div className="no-print flex flex-wrap bg-neutral-100 p-1 rounded-lg w-fit mb-5 font-sans border border-neutral-200 gap-1">
                     <button
                       type="button"
                       onClick={() => setLaporanBulananSubView('pegawai')}
-                      className={`px-4 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${laporanBulananSubView === 'pegawai' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-800'}`}
+                      className={`px-4 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${laporanBulananSubView === 'pegawai' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-800'}`}
                     >
                       <Users className="w-3.5 h-3.5" />
                       Analisis Pegawai
@@ -3575,15 +3579,34 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setLaporanBulananSubView('outlet')}
-                      className={`px-4 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${laporanBulananSubView === 'outlet' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-800'}`}
+                      className={`px-4 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${laporanBulananSubView === 'outlet' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-800'}`}
                     >
                       <Store className="w-3.5 h-3.5" />
                       Performa Cabang (Outlet)
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setLaporanBulananSubView('matriks')}
+                      className={`px-4 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${laporanBulananSubView === 'matriks' ? 'bg-white text-[#cc0000] shadow-sm' : 'text-neutral-500 hover:text-neutral-800'}`}
+                    >
+                      <Table className="w-3.5 h-3.5" />
+                      Tabel Analisa
+                    </button>
                   </div>
                   
                   <div className="w-full">
-                  {loadingLaporan ? (
+                  {laporanBulananSubView === 'matriks' ? (
+                    <TabelAnalisaKehadiran
+                      gasUrlConfigured={!!GAS_URL}
+                      defaultMonthStr={laporanBulan}
+                      availableOutlets={(settingsData?.outlets || []).map((o: any) => o.nama).filter(Boolean)}
+                      availablePositions={availablePositions.map((p) => p.name)}
+                      onRequireOwnerReauth={handleRequireOwnerReauth}
+                      onDataMutated={() => {
+                        fetchLaporanBulanan(laporanBulan);
+                      }}
+                    />
+                  ) : loadingLaporan ? (
                     <div className="text-center text-neutral-500 py-10 border border-neutral-200 rounded-lg">Memuat laporan bulanan...</div>
                   ) : laporanBulanan.length === 0 ? (
                     <div className="text-center text-neutral-500 py-10 border border-neutral-200 rounded-lg">Belum ada data bulan ini.</div>

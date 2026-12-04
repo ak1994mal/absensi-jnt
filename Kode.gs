@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-03-v2.11.2-arrival-status-labels";
+const BACKEND_VERSION = "2026-12-03-v2.12.0-attendance-matrix";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -69,7 +69,8 @@ function getDeploymentInfo() {
       "faceRecognitionAuth",
       "biometricLivenessGate",
       "phoneNumberAuth",
-      "arrivalStatusDetail"
+      "arrivalStatusDetail",
+      "attendanceMatrix"
     ]
   };
 }
@@ -274,6 +275,12 @@ function doPost(e) {
       result = deleteAbsensi(data, ownerToken);
     } else if (action === 'addManualAbsensi') {
       result = addManualAbsensi(data, ownerToken);
+    } else if (action === 'getLaporanBulananMatriks') {
+      result = getLaporanBulananMatriks(data, ownerToken);
+    } else if (action === 'updateAbsensiMatriks') {
+      result = updateAbsensiMatriks(data, ownerToken);
+    } else if (action === 'exportLaporanBulananPDF') {
+      result = exportLaporanBulananPDF(data, ownerToken);
     } else {
       result = { status: 'error', message: 'Aksi POST tidak valid', backendVersion: BACKEND_VERSION };
     }
@@ -285,7 +292,8 @@ function doPost(e) {
       'getWebAuthnLoginChallenge', 'loginWebAuthn', 'revokeWebAuthnDevice',
       'registerFaceDescriptor', 'deleteFaceDescriptor', 'loginFaceRecognition',
       'getPegawai', 'getRiwayat', 'getRiwayatBulan', 'getRingkasanHarian',
-      'getPegawaiDetail', 'processForm'
+      'getPegawaiDetail', 'processForm',
+      'updateAbsensiMatriks', 'exportLaporanBulananPDF'
     ];
     if (selfLoggedActions.indexOf(action) === -1 && action !== 'getAuditLogs') {
       const actorLabel = ownerToken ? 'Owner' : (employeeToken ? 'Pegawai' : 'anonymous');
@@ -7910,6 +7918,867 @@ function addManualAbsensi(data, ownerToken) {
   } finally {
     try { lock.releaseLock(); } catch (e) {}
   }
+}
+
+// ==================== TABEL ANALISA KEHADIRAN (MATRIKS BULANAN & EDIT INLINE) ====================
+
+function minutesToHHMM(totalMinutes) {
+  const safeMin = ((Math.round(Number(totalMinutes) || 0) % 1440) + 1440) % 1440;
+  const h = Math.floor(safeMin / 60);
+  const m = safeMin % 60;
+  return ("0" + h).slice(-2) + ":" + ("0" + m).slice(-2);
+}
+
+function parseBulanTahunParams(data) {
+  let bulanNum = 0;
+  let tahunNum = 0;
+  if (data && data.bulan !== undefined && data.bulan !== null) {
+    const rawB = String(data.bulan).trim();
+    const ym = rawB.match(/^(\d{4})[-/](\d{1,2})$/);
+    if (ym) {
+      tahunNum = parseInt(ym[1], 10);
+      bulanNum = parseInt(ym[2], 10);
+    } else {
+      bulanNum = parseInt(rawB, 10);
+    }
+  }
+  if (data && data.tahun !== undefined && data.tahun !== null && !tahunNum) {
+    tahunNum = parseInt(String(data.tahun).trim(), 10);
+  }
+  if (!bulanNum || !tahunNum || isNaN(bulanNum) || isNaN(tahunNum)) {
+    const nowDmy = getJakartaDateStr();
+    const parts = nowDmy.split("/");
+    if (!bulanNum || isNaN(bulanNum)) bulanNum = parseInt(parts[1], 10);
+    if (!tahunNum || isNaN(tahunNum)) tahunNum = parseInt(parts[2], 10);
+  }
+  return { bulan: bulanNum, tahun: tahunNum };
+}
+
+function buildMatrixDayHeaders(bulan, tahun) {
+  const jumlahHari = new Date(Date.UTC(tahun, bulan, 0)).getUTCDate();
+  const indonesianInitials = ["M", "S", "S", "R", "K", "J", "S"];
+  const dayCodes = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+  const mmStr = ("0" + bulan).slice(-2);
+  const yyyyStr = String(tahun);
+  const headers = [];
+  for (let d = 1; d <= jumlahHari; d++) {
+    const dt = new Date(Date.UTC(tahun, bulan - 1, d));
+    const dow = dt.getUTCDay();
+    const ddStr = ("0" + d).slice(-2);
+    headers.push({
+      day: d,
+      tanggalDmy: ddStr + "/" + mmStr + "/" + yyyyStr,
+      hariSingkat: indonesianInitials[dow],
+      hariCode: dayCodes[dow],
+      isSunday: dow === 0
+    });
+  }
+  return headers;
+}
+
+function extractWorkAndOvertimeMinutes(totalJamStr, jamDatang, jamPulang) {
+  let menit = 0;
+  let lembur = 0;
+  if (totalJamStr && totalJamStr !== "-") {
+    const parts = String(totalJamStr).match(/(\d+)j\s*(\d+)m/);
+    if (parts && parts.length === 3) {
+      const rH = parseInt(parts[1], 10);
+      const rM = parseInt(parts[2], 10);
+      menit = (rH * 60) + rM;
+      if (rH >= 13) lembur = rH - 12;
+      return { menit: menit, lembur: lembur };
+    }
+  }
+  if (isValidHHMM(jamDatang) && isValidHHMM(jamPulang)) {
+    const dMin = timeStrToMinutes(jamDatang);
+    const pMin = timeStrToMinutes(jamPulang);
+    if (pMin >= dMin) {
+      menit = pMin - dMin;
+      const rH = Math.floor(menit / 60);
+      if (rH >= 13) lembur = rH - 12;
+    }
+  }
+  return { menit: menit, lembur: lembur };
+}
+
+function normalizeMatrixStatusInput(raw) {
+  const s = String(raw || "").trim().toUpperCase();
+  if (!s || s === "-" || s === "KOSONG" || s === "CLEAR" || s === "HAPUS") return "-";
+  if (s === "H" || s === "HADIR" || s === "TEPAT WAKTU" || s === "TEPAT_WAKTU") return "H";
+  if (s === "T" || s === "TELAT" || s === "TERLAMBAT") return "T";
+  if (s === "S" || s === "SAKIT") return "S";
+  if (s === "I" || s === "IZIN") return "I";
+  if (s === "A" || s === "ALPA") return "A";
+  if (s === "LIB" || s === "LIBUR") return "LIB";
+  return "";
+}
+
+function cancelActiveAbsensiOnDate(ss, emp, tanggalDmy, ownerName, reasonText) {
+  const sheetAbs = ss.getSheetByName("Data_Absensi");
+  if (!sheetAbs || sheetAbs.getLastRow() < 2) return 0;
+  ensureAuditColumns(sheetAbs);
+  const vals = sheetAbs.getDataRange().getValues();
+  const disp = sheetAbs.getDataRange().getDisplayValues();
+  let cancelled = 0;
+  for (let i = 1; i < vals.length; i++) {
+    const rTgl = normalizeDateStr(parseSheetDate(disp[i] && disp[i][0] ? disp[i][0] : vals[i][0]));
+    const rNama = String(vals[i][1] || "").trim();
+    const rStatusMasuk = String(vals[i][7] || "").trim().toUpperCase();
+    if (rTgl === tanggalDmy && normalizeTextKey(rNama) === normalizeTextKey(emp.nama) && rStatusMasuk !== "DIBATALKAN") {
+      const rowIdx = i + 1;
+      const oldData = {
+        tanggal: rTgl,
+        nama: rNama,
+        posisi: String(vals[i][2] || "").trim(),
+        outlet: String(vals[i][3] || "").trim(),
+        jamDatang: parseSheetTime(disp[i] && disp[i][4] !== "-" ? disp[i][4] : vals[i][4]),
+        jamPulang: parseSheetTime(disp[i] && disp[i][5] !== "-" ? disp[i][5] : vals[i][5]),
+        totalJam: String(vals[i][6] || "-"),
+        statusMasuk: rStatusMasuk,
+        statusPulang: String(vals[i][8] || "-"),
+        keteranganDatang: String(vals[i][13] || "-"),
+        keteranganPulang: String(vals[i][14] || "-"),
+        previousOriginalSnapshot: String(vals[i][17] || "").trim()
+      };
+      sheetAbs.getRange(rowIdx, 8).setValue("DIBATALKAN");
+      sheetAbs.getRange(rowIdx, 15).setValue(reasonText || "Dibatalkan via Tabel Analisa");
+      logAuditTrail(sheetAbs, rowIdx, oldData, { statusMasuk: "DIBATALKAN" }, ownerName || "Owner", "MATRIKS_CANCEL", reasonText || "Dibatalkan via Tabel Analisa");
+      cancelled += 1;
+    }
+  }
+  return cancelled;
+}
+
+function cancelActiveKetidakhadiranOnDate(ss, emp, tanggalDmy, ownerName, reasonText) {
+  const sheetKet = ensureDataKetidakhadiranSheet(ss);
+  const rows = readAllKetidakhadiranRows(ss);
+  let cancelled = 0;
+  const nowTs = getJakartaTimestampStr();
+  rows.forEach(function(r) {
+    if (r.tanggal === tanggalDmy && employeeMatches(r.idPegawai, r.nama, emp)) {
+      const cancelNote = (r.keterangan ? (r.keterangan + " | ") : "") + "Dibatalkan oleh " + (ownerName || "Owner") + " (" + nowTs + "): " + (reasonText || "Tabel Analisa");
+      sheetKet.getRange(r.rowIndex, 6).setValue("DIBATALKAN");
+      sheetKet.getRange(r.rowIndex, 9).setValue(ownerName || "Owner");
+      sheetKet.getRange(r.rowIndex, 10).setValue(nowTs);
+      sheetKet.getRange(r.rowIndex, 11).setValue(cancelNote);
+      cancelled += 1;
+    }
+  });
+  return cancelled;
+}
+
+function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi) {
+  const dayHeaders = buildMatrixDayHeaders(bulan, tahun);
+  const jumlahHari = dayHeaders.length;
+  const mmFilter = "/" + ("0" + bulan).slice(-2) + "/" + String(tahun);
+
+  const employees = getActiveEmployeesSafe(ss);
+  const penempatanRows = readAllPenempatanRows(ss);
+  const absenceRows = readAllKetidakhadiranRows(ss);
+  const sheetAbs = ss.getSheetByName("Data_Absensi");
+  const absValues = sheetAbs ? sheetAbs.getDataRange().getValues() : [];
+  const absDisplay = sheetAbs ? sheetAbs.getDataRange().getDisplayValues() : [];
+  const arrivalLookup = buildArrivalTargetLookup(ss);
+
+  // Kumpulkan outlet & posisi aktif untuk filter UI
+  const outletsSet = {};
+  const positionsSet = {};
+  getOutlets().forEach(function(o) {
+    if (o && o.nama) outletsSet[o.nama] = true;
+  });
+  Object.keys(arrivalLookup.posisiJamMasukMap || {}).forEach(function(pk) {
+    if (pk) positionsSet[pk.charAt(0).toUpperCase() + pk.slice(1)] = true;
+  });
+  const sheetPosisi = ss.getSheetByName("DataPosisi");
+  if (sheetPosisi) {
+    const pv = sheetPosisi.getDataRange().getValues();
+    for (let i = 1; i < pv.length; i++) {
+      const pn = String(pv[i][0] || "").trim();
+      if (pn) positionsSet[pn] = true;
+    }
+  }
+
+  // Indeks Data_Absensi di bulan terpilih per empKey|tanggalDmy
+  const presenceByEmpDate = {};
+  const legacyIzinByEmpDate = {};
+  const inferredMetaByEmp = {};
+
+  for (let i = 1; i < absValues.length; i++) {
+    const rowSts = String(absValues[i][7] || "").trim().toUpperCase();
+    if (!absValues[i][1] || rowSts === "DIBATALKAN") continue;
+    const rawTgl = (absDisplay[i] && absDisplay[i][0]) ? absDisplay[i][0] : absValues[i][0];
+    const tgl = toDmy(rawTgl);
+    if (!tgl || tgl.indexOf(mmFilter) === -1) continue;
+
+    const rNama = String(absValues[i][1] || "").trim();
+    const empKey = normalizeTextKey(rNama);
+    const rPosisi = String(absValues[i][2] || "").trim();
+    const rOutlet = String(absValues[i][3] || "").trim();
+    if (!inferredMetaByEmp[empKey]) {
+      inferredMetaByEmp[empKey] = { posisi: rPosisi, outlet: rOutlet };
+    }
+    const rJd = parseSheetTime(absDisplay[i] && absDisplay[i][4] !== "-" ? absDisplay[i][4] : absValues[i][4]);
+    const rJp = parseSheetTime(absDisplay[i] && absDisplay[i][5] !== "-" ? absDisplay[i][5] : absValues[i][5]);
+    const key = empKey + "|" + tgl;
+
+    if (rowSts === "IZIN") {
+      if (!legacyIzinByEmpDate[key]) {
+        legacyIzinByEmpDate[key] = {
+          rowIndex: i + 1,
+          nama: rNama,
+          posisi: rPosisi,
+          outlet: rOutlet,
+          keteranganDatang: String(absValues[i][13] || "").trim()
+        };
+      }
+      continue;
+    }
+
+    if (!rJd || rJd === "-") continue;
+    if (!presenceByEmpDate[key]) {
+      presenceByEmpDate[key] = {
+        rowIndex: i + 1,
+        nama: rNama,
+        posisi: rPosisi,
+        outlet: rOutlet,
+        jamDatang: rJd,
+        jamPulang: rJp || "-",
+        totalJam: String(absValues[i][6] || "-"),
+        statusMasuk: rowSts
+      };
+    }
+  }
+
+  // Indeks DataKetidakhadiran aktif di bulan terpilih
+  const absenceByEmpDate = {};
+  absenceRows.forEach(function(k) {
+    if (!k.tanggal || k.tanggal.indexOf(mmFilter) === -1) return;
+    const empKey = normalizeTextKey(k.nama);
+    if (!empKey) return;
+    const key = empKey + "|" + k.tanggal;
+    if (!absenceByEmpDate[key]) {
+      absenceByEmpDate[key] = k;
+    }
+  });
+
+  const cleanFilterOutlet = filterOutlet && String(filterOutlet).trim() !== "ALL" && String(filterOutlet).trim() !== "Semua"
+    ? normalizeOutletKey(filterOutlet) : "";
+  const cleanFilterPosisi = filterPosisi && String(filterPosisi).trim() !== "ALL" && String(filterPosisi).trim() !== "Semua"
+    ? normalizeTextKey(filterPosisi) : "";
+
+  const monthNames = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+
+  const pegawaiResult = [];
+  const grandTotal = {
+    hadir: 0,
+    terlambat: 0,
+    sakit: 0,
+    izin: 0,
+    alpa: 0,
+    libur: 0,
+    totalMenitKerja: 0,
+    totalJamKerja: "0j 0m",
+    totalLembur: 0,
+    totalMenitTelat: 0
+  };
+
+  employees.forEach(function(emp) {
+    const empKey = normalizeTextKey(emp.nama);
+    const activePen = penempatanRows.find(function(p) {
+      return p.status === "AKTIF" && employeeMatches(p.idPegawai, p.nama, emp);
+    });
+    const inferred = inferredMetaByEmp[empKey] || {};
+    const empPosisi = (activePen && activePen.posisi) ? activePen.posisi : (inferred.posisi || "-");
+    const empOutlet = (activePen && activePen.outlet) ? activePen.outlet : (inferred.outlet || "-");
+
+    if (empOutlet && empOutlet !== "-") outletsSet[empOutlet] = true;
+    if (empPosisi && empPosisi !== "-") positionsSet[empPosisi] = true;
+
+    if (cleanFilterOutlet && normalizeOutletKey(empOutlet) !== cleanFilterOutlet) return;
+    if (cleanFilterPosisi && normalizeTextKey(empPosisi) !== cleanFilterPosisi) return;
+
+    const barisMasuk = [];
+    const barisPulang = [];
+    const statusPerTanggal = [];
+    const cells = [];
+    const ringkasan = {
+      hadir: 0,
+      terlambat: 0,
+      sakit: 0,
+      izin: 0,
+      alpa: 0,
+      libur: 0,
+      totalMenitKerja: 0,
+      totalJamKerja: "0j 0m",
+      totalLembur: 0,
+      totalMenitTelat: 0
+    };
+
+    for (let idx = 0; idx < jumlahHari; idx++) {
+      const hdr = dayHeaders[idx];
+      const key = empKey + "|" + hdr.tanggalDmy;
+      const pres = presenceByEmpDate[key];
+      const absRec = absenceByEmpDate[key];
+      const legIzin = legacyIzinByEmpDate[key];
+
+      if (pres) {
+        const effPosisi = pres.posisi || empPosisi || "Admin";
+        const effOutlet = pres.outlet || empOutlet || "";
+        const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, hdr.tanggalDmy, emp.nama, effOutlet, effPosisi, pres.jamDatang);
+        const arrivalInfo = computeArrivalStatusDetail(pres.jamDatang, targetInfo.jamMasukTarget, pres.statusMasuk, targetInfo.isHoursActive);
+
+        const isTelat = pres.statusMasuk === "TELAT";
+        const statusKode = isTelat ? "T" : "H";
+        const menitTelat = (isTelat && arrivalInfo.selisihMasukMenit > 0) ? arrivalInfo.selisihMasukMenit : 0;
+        const work = extractWorkAndOvertimeMinutes(pres.totalJam, pres.jamDatang, pres.jamPulang);
+
+        ringkasan.hadir += 1;
+        if (isTelat) ringkasan.terlambat += 1;
+        ringkasan.totalMenitKerja += work.menit;
+        ringkasan.totalLembur += work.lembur;
+        ringkasan.totalMenitTelat += menitTelat;
+
+        barisMasuk.push(pres.jamDatang);
+        barisPulang.push(pres.jamPulang || "-");
+        statusPerTanggal.push(statusKode);
+        cells.push({
+          day: hdr.day,
+          tanggalDmy: hdr.tanggalDmy,
+          jamMasuk: pres.jamDatang,
+          jamPulang: pres.jamPulang || "-",
+          statusKode: statusKode,
+          statusDetail: arrivalInfo.statusMasukDetail,
+          menitTelat: menitTelat,
+          jamMasukTarget: targetInfo.jamMasukTarget,
+          rowIndexAbsensi: pres.rowIndex,
+          rowIndexKetidakhadiran: null
+        });
+      } else if (absRec) {
+        let kode = "I";
+        if (absRec.status === "SAKIT") {
+          kode = "S";
+          ringkasan.sakit += 1;
+        } else if (absRec.status === "IZIN") {
+          kode = "I";
+          ringkasan.izin += 1;
+        } else if (absRec.status === "ALPA") {
+          kode = "A";
+          ringkasan.alpa += 1;
+        } else if (absRec.status === "LIBUR") {
+          kode = "LIB";
+          ringkasan.libur += 1;
+        }
+        const detail = absRec.status + (absRec.alasan && absRec.alasan !== "-" ? (": " + absRec.alasan) : "");
+        barisMasuk.push("-");
+        barisPulang.push("-");
+        statusPerTanggal.push(kode);
+        cells.push({
+          day: hdr.day,
+          tanggalDmy: hdr.tanggalDmy,
+          jamMasuk: "-",
+          jamPulang: "-",
+          statusKode: kode,
+          statusDetail: detail,
+          menitTelat: 0,
+          rowIndexAbsensi: null,
+          rowIndexKetidakhadiran: absRec.rowIndex
+        });
+      } else if (legIzin) {
+        const isSakit = legIzin.keteranganDatang && legIzin.keteranganDatang.toLowerCase().indexOf("sakit") !== -1;
+        const kode = isSakit ? "S" : "I";
+        if (isSakit) ringkasan.sakit += 1;
+        else ringkasan.izin += 1;
+        barisMasuk.push("-");
+        barisPulang.push("-");
+        statusPerTanggal.push(kode);
+        cells.push({
+          day: hdr.day,
+          tanggalDmy: hdr.tanggalDmy,
+          jamMasuk: "-",
+          jamPulang: "-",
+          statusKode: kode,
+          statusDetail: (isSakit ? "SAKIT" : "IZIN") + (legIzin.keteranganDatang ? (": " + legIzin.keteranganDatang) : ""),
+          menitTelat: 0,
+          rowIndexAbsensi: legIzin.rowIndex,
+          rowIndexKetidakhadiran: null
+        });
+      } else {
+        barisMasuk.push("-");
+        barisPulang.push("-");
+        statusPerTanggal.push("-");
+        cells.push({
+          day: hdr.day,
+          tanggalDmy: hdr.tanggalDmy,
+          jamMasuk: "-",
+          jamPulang: "-",
+          statusKode: "-",
+          statusDetail: "-",
+          menitTelat: 0,
+          rowIndexAbsensi: null,
+          rowIndexKetidakhadiran: null
+        });
+      }
+    }
+
+    ringkasan.totalJamKerja = Math.floor(ringkasan.totalMenitKerja / 60) + "j " + (ringkasan.totalMenitKerja % 60) + "m";
+
+    grandTotal.hadir += ringkasan.hadir;
+    grandTotal.terlambat += ringkasan.terlambat;
+    grandTotal.sakit += ringkasan.sakit;
+    grandTotal.izin += ringkasan.izin;
+    grandTotal.alpa += ringkasan.alpa;
+    grandTotal.libur += ringkasan.libur;
+    grandTotal.totalMenitKerja += ringkasan.totalMenitKerja;
+    grandTotal.totalLembur += ringkasan.totalLembur;
+    grandTotal.totalMenitTelat += ringkasan.totalMenitTelat;
+
+    pegawaiResult.push({
+      idPegawai: emp.idPegawai || "",
+      nama: emp.nama,
+      posisi: empPosisi,
+      outlet: empOutlet,
+      barisMasuk: barisMasuk,
+      barisPulang: barisPulang,
+      statusPerTanggal: statusPerTanggal,
+      cells: cells,
+      ringkasan: ringkasan
+    });
+  });
+
+  grandTotal.totalJamKerja = Math.floor(grandTotal.totalMenitKerja / 60) + "j " + (grandTotal.totalMenitKerja % 60) + "m";
+
+  return {
+    bulan: bulan,
+    tahun: tahun,
+    periodeLabel: (monthNames[bulan - 1] || String(bulan)) + " " + String(tahun),
+    jumlahHari: jumlahHari,
+    dayHeaders: dayHeaders,
+    pegawai: pegawaiResult,
+    grandTotal: grandTotal,
+    filterOptions: {
+      outlets: Object.keys(outletsSet).filter(function(x) { return x && x !== "-"; }).sort(),
+      positions: Object.keys(positionsSet).filter(function(x) { return x && x !== "-"; }).sort()
+    }
+  };
+}
+
+function getLaporanBulananMatriks(data, ownerToken) {
+  const auth = checkOwnerToken(ownerToken);
+  if (!auth.ok) {
+    return { status: "error", authRequired: true, message: auth.message, backendVersion: BACKEND_VERSION };
+  }
+
+  const bt = parseBulanTahunParams(data || {});
+  if (bt.bulan < 1 || bt.bulan > 12 || bt.tahun < 2000 || bt.tahun > 2100) {
+    return { status: "error", message: "Parameter bulan (1-12) dan tahun tidak valid.", backendVersion: BACKEND_VERSION };
+  }
+
+  const ss = getSpreadsheet();
+  const filterOutlet = data && data.outlet ? String(data.outlet).trim() : "";
+  const filterPosisi = data && data.posisi ? String(data.posisi).trim() : "";
+  const matrix = computeMatrixForEmployees(ss, bt.bulan, bt.tahun, filterOutlet, filterPosisi);
+
+  return {
+    status: "success",
+    data: matrix,
+    backendVersion: BACKEND_VERSION
+  };
+}
+
+function updateAbsensiMatriks(data, ownerToken) {
+  const auth = checkOwnerToken(ownerToken);
+  if (!auth.ok) {
+    return { status: "error", authRequired: true, message: auth.message, backendVersion: BACKEND_VERSION };
+  }
+
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    const ss = getSpreadsheet();
+    const sheetAbs = ss.getSheetByName("Data_Absensi");
+    if (!sheetAbs) {
+      return { status: "error", message: "Sheet Data_Absensi tidak ditemukan.", backendVersion: BACKEND_VERSION };
+    }
+    ensureAuditColumns(sheetAbs);
+
+    const employees = getActiveEmployeesSafe(ss);
+    const emp = findEmployeeInList(employees, (data && data.idPegawai) || (data && data.nama), data && data.nama);
+    if (!emp) {
+      return { status: "error", message: "Pegawai tidak ditemukan atau berstatus nonaktif di DataPegawai.", backendVersion: BACKEND_VERSION };
+    }
+
+    const targetDmy = toDmy(data && data.tanggal);
+    if (!targetDmy || !isValidDateInput(targetDmy)) {
+      return { status: "error", message: "Format tanggal tidak valid.", backendVersion: BACKEND_VERSION };
+    }
+
+    const field = data && data.field ? String(data.field).trim().toLowerCase() : "";
+    if (["masuk", "pulang", "status"].indexOf(field) === -1) {
+      return { status: "error", message: "Field perubahan harus salah satu dari masuk, pulang, atau status.", backendVersion: BACKEND_VERSION };
+    }
+
+    const ctx = buildAssignmentContext(ss, targetDmy);
+    const eff = getEffectiveWorkAssignment(emp.idPegawai || emp.nama, targetDmy, ctx);
+    const allOutlets = getOutlets();
+    const fallbackOutlet = (eff.outletEfektif && eff.outletEfektif !== "-")
+      ? eff.outletEfektif
+      : (allOutlets.length > 0 ? allOutlets[0].nama : "J&T Pusat");
+    const fallbackPosisi = (eff.posisiPenugasan && eff.posisiPenugasan !== "-")
+      ? eff.posisiPenugasan
+      : ((eff.posisiPermanen && eff.posisiPermanen !== "-") ? eff.posisiPermanen : "Admin");
+
+    // Cari baris hadir aktif Data_Absensi untuk pegawai + tanggal ini
+    const absVals = sheetAbs.getDataRange().getValues();
+    const absDisp = sheetAbs.getDataRange().getDisplayValues();
+    let activePresRow = null;
+    for (let i = 1; i < absVals.length; i++) {
+      const rSts = String(absVals[i][7] || "").trim().toUpperCase();
+      if (!absVals[i][1] || rSts === "DIBATALKAN" || rSts === "IZIN") continue;
+      const rTgl = normalizeDateStr(parseSheetDate(absDisp[i] && absDisp[i][0] ? absDisp[i][0] : absVals[i][0]));
+      const rNama = String(absVals[i][1] || "").trim();
+      const rJd = parseSheetTime(absDisp[i] && absDisp[i][4] !== "-" ? absDisp[i][4] : absVals[i][4]);
+      if (rTgl === targetDmy && normalizeTextKey(rNama) === normalizeTextKey(emp.nama) && rJd && rJd !== "-") {
+        activePresRow = {
+          rowIndex: i + 1,
+          nama: rNama,
+          posisi: String(absVals[i][2] || fallbackPosisi).trim(),
+          outlet: String(absVals[i][3] || fallbackOutlet).trim(),
+          jamDatang: rJd,
+          jamPulang: parseSheetTime(absDisp[i] && absDisp[i][5] !== "-" ? absDisp[i][5] : absVals[i][5]) || "-",
+          totalJam: String(absVals[i][6] || "-"),
+          statusMasuk: rSts,
+          statusPulang: String(absVals[i][8] || "-").trim() || "-",
+          ketDatang: String(absVals[i][13] || "-"),
+          ketPulang: String(absVals[i][14] || "-"),
+          editedBy: String(absVals[i][15] || "").trim(),
+          editedAt: String(absVals[i][16] || "").trim(),
+          originalSnapshot: String(absVals[i][17] || "").trim()
+        };
+        break;
+      }
+    }
+
+    const customAlasan = data && data.alasan ? String(data.alasan).trim() : "";
+    const isoNow = getJakartaIsoTimestampStr();
+    const rowOutlet = activePresRow ? activePresRow.outlet : fallbackOutlet;
+    const rowPosisi = activePresRow ? activePresRow.posisi : fallbackPosisi;
+
+    if (field === "masuk") {
+      const rawVal = String(data.value !== undefined ? data.value : "").trim();
+      if (!rawVal || rawVal === "-") {
+        if (activePresRow && activePresRow.jamPulang && activePresRow.jamPulang !== "-") {
+          return {
+            status: "error",
+            message: "Jam Masuk tidak bisa dihapus sementara Jam Pulang (" + activePresRow.jamPulang + ") masih terisi. Kosongkan Jam Pulang terlebih dahulu.",
+            backendVersion: BACKEND_VERSION
+          };
+        }
+        if (activePresRow) {
+          cancelActiveAbsensiOnDate(ss, emp, targetDmy, auth.ownerName, customAlasan || "Jam Masuk dikosongkan via Tabel Analisa");
+        }
+      } else {
+        const cleanJd = parseSheetTime(rawVal);
+        if (!isValidHHMM(cleanJd)) {
+          return { status: "error", message: "Format Jam Masuk harus HH:MM.", backendVersion: BACKEND_VERSION };
+        }
+        const targets = resolveTargetHoursForRow(ss, targetDmy, emp.nama, rowOutlet, rowPosisi, cleanJd);
+        const existingJp = activePresRow ? (activePresRow.jamPulang || "-") : "-";
+        const recalc = recalculateAttendanceStatus(cleanJd, existingJp, targets.jamMasukTarget, targets.jamPulangTarget, targets.toleransiTelat);
+        if (recalc.invalidOrder) {
+          return {
+            status: "error",
+            message: "Jam Pulang (" + existingJp + ") tidak boleh lebih awal dari Jam Masuk (" + cleanJd + ").",
+            backendVersion: BACKEND_VERSION
+          };
+        }
+
+        if (activePresRow) {
+          const oldData = {
+            tanggal: targetDmy, nama: emp.nama, posisi: rowPosisi, outlet: rowOutlet,
+            jamDatang: activePresRow.jamDatang, jamPulang: existingJp, totalJam: activePresRow.totalJam,
+            statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+            keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+            previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+            previousOriginalSnapshot: activePresRow.originalSnapshot
+          };
+          const newData = {
+            jamDatang: cleanJd, jamPulang: existingJp, totalJam: recalc.totalJam,
+            statusMasuk: recalc.statusMasuk, statusPulang: recalc.statusPulang
+          };
+          sheetAbs.getRange(activePresRow.rowIndex, 5).setValue(cleanJd);
+          sheetAbs.getRange(activePresRow.rowIndex, 7).setValue(recalc.totalJam);
+          sheetAbs.getRange(activePresRow.rowIndex, 8).setValue(recalc.statusMasuk);
+          sheetAbs.getRange(activePresRow.rowIndex, 9).setValue(recalc.statusPulang);
+          logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, newData, auth.ownerName, "MATRIKS_UPDATE", customAlasan || "Edit Jam Masuk via Tabel Analisa");
+        } else {
+          cancelActiveKetidakhadiranOnDate(ss, emp, targetDmy, auth.ownerName, "Digantikan oleh input Jam Masuk Tabel Analisa");
+          cancelActiveAbsensiOnDate(ss, emp, targetDmy, auth.ownerName, "Sinkronisasi input Jam Masuk Tabel Analisa");
+          const ketDatang = customAlasan ? ("Tabel Analisa: " + customAlasan) : "Input Owner via Tabel Analisa";
+          prependDataRow(sheetAbs, [
+            targetDmy, emp.nama, rowPosisi, rowOutlet, cleanJd, "-", "-",
+            recalc.statusMasuk, "-", "MATRIKS_EDIT", "-", "", "",
+            ketDatang, "-", auth.ownerName || "Owner", isoNow, "MATRIKS_ENTRY"
+          ]);
+          const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
+          const snapKey = targetDmy + "|" + normalizeTextKey(emp.nama) + "|" + normalizeOutletKey(rowOutlet) + "|" + cleanJd;
+          prependDataRow(snapshotSheet, [
+            snapKey, targetDmy, emp.idPegawai || "", emp.nama, "", rowOutlet,
+            rowPosisi, rowPosisi, targets.jamMasukTarget, targets.jamPulangTarget,
+            "NORMAL", "MATRIKS_ENTRY", cleanJd
+          ]);
+        }
+      }
+    } else if (field === "pulang") {
+      const rawVal = String(data.value !== undefined ? data.value : "").trim();
+      if (!activePresRow || !activePresRow.jamDatang || activePresRow.jamDatang === "-") {
+        return {
+          status: "error",
+          message: "Jam Pulang tidak dapat diubah jika Jam Masuk masih kosong.",
+          backendVersion: BACKEND_VERSION
+        };
+      }
+      if (!rawVal || rawVal === "-") {
+        const oldData = {
+          tanggal: targetDmy, nama: emp.nama, posisi: rowPosisi, outlet: rowOutlet,
+          jamDatang: activePresRow.jamDatang, jamPulang: activePresRow.jamPulang, totalJam: activePresRow.totalJam,
+          statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+          keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+          previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+          previousOriginalSnapshot: activePresRow.originalSnapshot
+        };
+        sheetAbs.getRange(activePresRow.rowIndex, 6).setValue("-");
+        sheetAbs.getRange(activePresRow.rowIndex, 7).setValue("-");
+        sheetAbs.getRange(activePresRow.rowIndex, 9).setValue("-");
+        logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, { jamPulang: "-", totalJam: "-", statusPulang: "-" }, auth.ownerName, "MATRIKS_UPDATE", customAlasan || "Kosongkan Jam Pulang via Tabel Analisa");
+      } else {
+        const cleanJp = parseSheetTime(rawVal);
+        if (!isValidHHMM(cleanJp)) {
+          return { status: "error", message: "Format Jam Pulang harus HH:MM.", backendVersion: BACKEND_VERSION };
+        }
+        const targets = resolveTargetHoursForRow(ss, targetDmy, emp.nama, rowOutlet, rowPosisi, activePresRow.jamDatang);
+        const recalc = recalculateAttendanceStatus(activePresRow.jamDatang, cleanJp, targets.jamMasukTarget, targets.jamPulangTarget, targets.toleransiTelat);
+        if (recalc.invalidOrder) {
+          return {
+            status: "error",
+            message: "Jam Pulang (" + cleanJp + ") tidak boleh lebih awal dari Jam Masuk (" + activePresRow.jamDatang + ").",
+            backendVersion: BACKEND_VERSION
+          };
+        }
+        const oldData = {
+          tanggal: targetDmy, nama: emp.nama, posisi: rowPosisi, outlet: rowOutlet,
+          jamDatang: activePresRow.jamDatang, jamPulang: activePresRow.jamPulang, totalJam: activePresRow.totalJam,
+          statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+          keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+          previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+          previousOriginalSnapshot: activePresRow.originalSnapshot
+        };
+        sheetAbs.getRange(activePresRow.rowIndex, 6).setValue(cleanJp);
+        sheetAbs.getRange(activePresRow.rowIndex, 7).setValue(recalc.totalJam);
+        sheetAbs.getRange(activePresRow.rowIndex, 9).setValue(recalc.statusPulang);
+        logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, { jamPulang: cleanJp, totalJam: recalc.totalJam, statusPulang: recalc.statusPulang }, auth.ownerName, "MATRIKS_UPDATE", customAlasan || "Edit Jam Pulang via Tabel Analisa");
+      }
+    } else if (field === "status") {
+      const normCode = normalizeMatrixStatusInput(data.value);
+      if (!normCode) {
+        return { status: "error", message: "Kode status tidak valid. Gunakan H, T, S, I, A, LIB, atau -.", backendVersion: BACKEND_VERSION };
+      }
+
+      if (normCode === "-") {
+        cancelActiveKetidakhadiranOnDate(ss, emp, targetDmy, auth.ownerName, customAlasan || "Status dikosongkan via Tabel Analisa");
+        cancelActiveAbsensiOnDate(ss, emp, targetDmy, auth.ownerName, customAlasan || "Status dikosongkan via Tabel Analisa");
+      } else if (["S", "I", "A", "LIB"].indexOf(normCode) !== -1) {
+        const statusMap = { S: "SAKIT", I: "IZIN", A: "ALPA", LIB: "LIBUR" };
+        const absStatus = statusMap[normCode];
+        const defaultReasons = {
+          SAKIT: "Sakit (Dicatat via Tabel Analisa)",
+          IZIN: "Izin (Dicatat via Tabel Analisa)",
+          ALPA: "Alpa (Dicatat via Tabel Analisa)",
+          LIBUR: "Jadwal Libur"
+        };
+        const absReason = customAlasan || defaultReasons[absStatus];
+
+        // Sinkronisasi: batalkan baris hadir/izin aktif di Data_Absensi pada tanggal ini
+        cancelActiveAbsensiOnDate(ss, emp, targetDmy, auth.ownerName, "Diganti ke " + absStatus + " via Tabel Analisa");
+
+        const sheetKet = ensureDataKetidakhadiranSheet(ss);
+        const existingKetRows = readAllKetidakhadiranRows(ss);
+        const existingKet = existingKetRows.find(function(r) {
+          return r.tanggal === targetDmy && employeeMatches(r.idPegawai, r.nama, emp);
+        });
+        const nowTs = getJakartaTimestampStr();
+        if (existingKet) {
+          sheetKet.getRange(existingKet.rowIndex, 6).setValue(absStatus);
+          sheetKet.getRange(existingKet.rowIndex, 7).setValue(absReason);
+          sheetKet.getRange(existingKet.rowIndex, 9).setValue(auth.ownerName || "Owner");
+          sheetKet.getRange(existingKet.rowIndex, 10).setValue(nowTs);
+          sheetKet.getRange(existingKet.rowIndex, 11).setValue("Diperbarui via Tabel Analisa");
+        } else {
+          prependDataRow(sheetKet, [
+            targetDmy,
+            emp.idPegawai || "",
+            emp.nama,
+            rowOutlet,
+            rowPosisi,
+            absStatus,
+            absReason,
+            "",
+            auth.ownerName || "Owner",
+            nowTs,
+            "Dicatat via Tabel Analisa"
+          ]);
+        }
+      } else if (normCode === "H" || normCode === "T") {
+        const targetStatusMasuk = normCode === "T" ? "TELAT" : "TEPAT WAKTU";
+        cancelActiveKetidakhadiranOnDate(ss, emp, targetDmy, auth.ownerName, "Diubah menjadi " + targetStatusMasuk + " via Tabel Analisa");
+
+        if (activePresRow) {
+          const oldData = {
+            tanggal: targetDmy, nama: emp.nama, posisi: rowPosisi, outlet: rowOutlet,
+            jamDatang: activePresRow.jamDatang, jamPulang: activePresRow.jamPulang, totalJam: activePresRow.totalJam,
+            statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+            keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+            previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+            previousOriginalSnapshot: activePresRow.originalSnapshot
+          };
+          sheetAbs.getRange(activePresRow.rowIndex, 8).setValue(targetStatusMasuk);
+          logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, { statusMasuk: targetStatusMasuk }, auth.ownerName, "MATRIKS_UPDATE", customAlasan || ("Ubah status ke " + targetStatusMasuk + " via Tabel Analisa"));
+        } else {
+          // Bersihkan sisa IZIN jika ada di Data_Absensi lalu buat baris hadir default
+          cancelActiveAbsensiOnDate(ss, emp, targetDmy, auth.ownerName, "Diubah menjadi " + targetStatusMasuk + " via Tabel Analisa");
+          const targets = resolveTargetHoursForRow(ss, targetDmy, emp.nama, rowOutlet, rowPosisi, "");
+          const tol = (typeof targets.toleransiTelat === "number" && !isNaN(targets.toleransiTelat)) ? targets.toleransiTelat : DEFAULT_TOLERANSI_TELAT;
+          const targetIn = isValidHHMM(targets.jamMasukTarget) ? targets.jamMasukTarget : "08:00";
+          const defaultJd = normCode === "T"
+            ? minutesToHHMM(timeStrToMinutes(targetIn) + tol + 15)
+            : targetIn;
+          prependDataRow(sheetAbs, [
+            targetDmy, emp.nama, rowPosisi, rowOutlet, defaultJd, "-", "-",
+            targetStatusMasuk, "-", "MATRIKS_EDIT", "-", "", "",
+            customAlasan || ("Status " + targetStatusMasuk + " via Tabel Analisa"), "-",
+            auth.ownerName || "Owner", isoNow, "MATRIKS_ENTRY"
+          ]);
+          const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
+          const snapKey = targetDmy + "|" + normalizeTextKey(emp.nama) + "|" + normalizeOutletKey(rowOutlet) + "|" + defaultJd;
+          prependDataRow(snapshotSheet, [
+            snapKey, targetDmy, emp.idPegawai || "", emp.nama, "", rowOutlet,
+            rowPosisi, rowPosisi, targetIn, targets.jamPulangTarget || "20:00",
+            "NORMAL", "MATRIKS_ENTRY", defaultJd
+          ]);
+        }
+      }
+    }
+
+    const tglParts = targetDmy.split("/");
+    const dNum = parseInt(tglParts[0], 10);
+    const mNum = parseInt(tglParts[1], 10);
+    const yNum = parseInt(tglParts[2], 10);
+    const filterOutlet = data && data.filterOutlet ? String(data.filterOutlet).trim() : "";
+    const filterPosisi = data && data.filterPosisi ? String(data.filterPosisi).trim() : "";
+    const refreshedMatrix = computeMatrixForEmployees(ss, mNum, yNum, filterOutlet, filterPosisi);
+    const updatedEmpRow = refreshedMatrix.pegawai.find(function(p) {
+      return employeeMatches(p.idPegawai, p.nama, emp);
+    }) || null;
+    const updatedCell = (updatedEmpRow && updatedEmpRow.cells && updatedEmpRow.cells[dNum - 1]) ? updatedEmpRow.cells[dNum - 1] : null;
+
+    logAudit("updateAbsensiMatriks", auth.ownerName || "Owner", "", "", "SUCCESS", {
+      nama: emp.nama,
+      tanggal: targetDmy,
+      field: field,
+      value: String(data.value !== undefined ? data.value : "-")
+    });
+
+    return {
+      status: "success",
+      message: "Perubahan " + field + " untuk " + emp.nama + " (" + targetDmy + ") berhasil disimpan.",
+      data: {
+        cell: updatedCell,
+        employeeRow: updatedEmpRow,
+        grandTotal: refreshedMatrix.grandTotal
+      },
+      backendVersion: BACKEND_VERSION
+    };
+  } catch (err) {
+    return { status: "error", message: "Gagal memperbarui sel matriks: " + (err.message || err.toString()), backendVersion: BACKEND_VERSION };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function escapeHtmlBasic(str) {
+  return String(str === null || str === undefined ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function exportLaporanBulananPDF(data, ownerToken) {
+  const auth = checkOwnerToken(ownerToken);
+  if (!auth.ok) {
+    return { status: "error", authRequired: true, message: auth.message, backendVersion: BACKEND_VERSION };
+  }
+
+  const bt = parseBulanTahunParams(data || {});
+  if (bt.bulan < 1 || bt.bulan > 12 || bt.tahun < 2000 || bt.tahun > 2100) {
+    return { status: "error", message: "Parameter bulan dan tahun tidak valid.", backendVersion: BACKEND_VERSION };
+  }
+
+  const ss = getSpreadsheet();
+  const filterOutlet = data && data.outlet ? String(data.outlet).trim() : "";
+  const filterPosisi = data && data.posisi ? String(data.posisi).trim() : "";
+  const matrix = computeMatrixForEmployees(ss, bt.bulan, bt.tahun, filterOutlet, filterPosisi);
+  const generatedAt = getJakartaTimestampStr();
+
+  let html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Tabel Analisa Kehadiran - " + escapeHtmlBasic(matrix.periodeLabel) + "</title>";
+  html += "<style>@page{size:A4 landscape;margin:8mm;}body{font-family:Arial,sans-serif;font-size:8px;color:#111;}h2{margin:0 0 2px 0;font-size:12px;}p{margin:0 0 8px 0;font-size:9px;color:#444;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #cbd5e1;padding:2px;text-align:center;}th{background:#f1f5f9;}td.left{text-align:left;}</style>";
+  html += "</head><body>";
+  html += "<h2>TABEL ANALISA KEHADIRAN PEGAWAI — " + escapeHtmlBasic(matrix.periodeLabel.toUpperCase()) + "</h2>";
+  html += "<p>Outlet: " + escapeHtmlBasic(filterOutlet && filterOutlet !== "ALL" ? filterOutlet : "Semua Outlet") + " | Posisi: " + escapeHtmlBasic(filterPosisi && filterPosisi !== "ALL" ? filterPosisi : "Semua Posisi") + " | Dicetak: " + escapeHtmlBasic(generatedAt) + "</p>";
+  html += "<table><thead><tr><th rowspan='2'>No.</th><th rowspan='2'>Nama Pegawai</th><th rowspan='2'>Posisi</th><th rowspan='2'>Baris</th>";
+  matrix.dayHeaders.forEach(function(h) {
+    html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + h.day + "</th>";
+  });
+  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
+  matrix.dayHeaders.forEach(function(h) {
+    html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + escapeHtmlBasic(h.hariSingkat) + "</th>";
+  });
+  html += "</tr></thead><tbody>";
+
+  matrix.pegawai.forEach(function(p, idx) {
+    html += "<tr><td rowspan='2'>" + (idx + 1) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.nama) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.posisi) + "</td><td>Masuk</td>";
+    p.cells.forEach(function(c) {
+      html += "<td>" + escapeHtmlBasic(c.jamMasuk !== "-" ? c.jamMasuk : c.statusKode) + "</td>";
+    });
+    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
+    html += "<tr><td>Pulang</td>";
+    p.cells.forEach(function(c) {
+      html += "<td>" + escapeHtmlBasic(c.jamPulang) + "</td>";
+    });
+    html += "</tr>";
+  });
+
+  html += "</tbody></table></body></html>";
+
+  logAudit("exportLaporanBulananPDF", auth.ownerName || "Owner", "", "", "SUCCESS", {
+    bulan: bt.bulan,
+    tahun: bt.tahun,
+    outlet: filterOutlet || "ALL",
+    posisi: filterPosisi || "ALL",
+    employeeCount: matrix.pegawai.length
+  });
+
+  return {
+    status: "success",
+    data: matrix,
+    html: html,
+    generatedAt: generatedAt,
+    generatedBy: auth.ownerName || "Owner",
+    backendVersion: BACKEND_VERSION
+  };
 }
 
 /**
