@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.0` (Tabel Analisa Kehadiran Matriks Bulanan & Edit Inline — Siap Deploy GAS & Vercel) |
-| **Terakhir Diperbarui** | 3 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 98/98) |
+| **Versi Saat Ini** | `v2.12.1` (Tabel Analisa Kehadiran + Indikator Admin Backup/Rotasi `BKP`/`ROT` — Siap Deploy GAS & Vercel) |
+| **Terakhir Diperbarui** | 5 Desember 2026 |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 101/101) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.1] — 5 Desember 2026
+- **FEATURE & UX — Indikator Admin Backup & Rotasi (`BKP`/`ROT`) pada Tabel Analisa Kehadiran (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
+  - **Deteksi Berjenjang Setelah Absen Masuk (`resolveMatrixCellAssignment`):** Membaca `SnapshotAbsensi`, fallback ke `JadwalHarian`, serta deteksi otomatis lintas posisi/outlet terhadap `DataPenempatan`. Penugasan Backup yang belum absen masuk tidak diberi label `BKP`/`ROT`.
+  - **Visual & Tooltip Sel Matriks:** Menampilkan lencana eksplisit `BKP` (ungu lembut) atau `ROT` (indigo lembut), latar ungu lembut untuk status hadir, tetap menjaga sorotan oranye saat terlambat (`T(Xm)`), serta tooltip detail penugasan (`posisiTugas @ outletTugas`).
+  - **Kolom Ringkasan `BKP` & Ekspor:** Menambahkan kolom `BKP` di sisi kanan matriks, baris `Total Keseluruhan`, cetak PDF (`@media print` & `exportLaporanBulananPDF`), serta ekspor Excel (`.xlsx`).
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 101/101 skenario lolos (98 uji sebelumnya + 3 uji Backup/Rotasi matriks `MX-8`..`MX-10`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.0] — 3 Desember 2026
 - **FEATURE & UX — Tabel Analisa Kehadiran (Matriks Bulanan 1–31 & Edit Inline) (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/index.css`, `src/components/TabelAnalisaKehadiran.tsx`, `src/App.tsx`):**

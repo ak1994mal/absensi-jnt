@@ -2111,7 +2111,107 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.ok(mxLogs.data.some((l) => l.action === 'exportLaporanBulananPDF'), 'PDF export must be audited');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 7 MATRIX TESTS (98 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// MATRIX ADMIN BACKUP & ROTASI INDICATOR TESTS (MX-8 .. MX-10)
+// ==================================================================================
+{
+  const bkpEnv = createGasEnv('2026-11-08T08:15:00+07:00', {
+    extraEmployees: [
+      ['Ratu Devi', 'EMP401', 'ratu4@jnt.test', 'p', '081200000401', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Sari Magang', 'EMP402', 'sari4@jnt.test', 'p', '081200000402', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  bkpEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  bkpEnv.sheets.get('Settings').rows[6][1] = '10';
+  bkpEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Magang', '09:00', '17:00', 'TRUE']
+  ];
+  const bkpOwnTok = bkpEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(bkpEnv.ctx.savePenempatan({ idPegawai: 'EMP401', nama: 'Ratu Devi', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, bkpOwnTok).status, 'success');
+  assert.equal(bkpEnv.ctx.savePenempatan({ idPegawai: 'EMP402', nama: 'Sari Magang', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01' }, bkpOwnTok).status, 'success');
+
+  const tokRatu = loginTestEmployee(bkpEnv, bkpOwnTok, 'Ratu Devi', 'EMP401', '123456', 'bkp', '081200000401');
+  const tokSari = loginTestEmployee(bkpEnv, bkpOwnTok, 'Sari Magang', 'EMP402', '123456', 'bkp', '081200000402');
+
+  // Schedule Sari Magang as Admin Backup at Pasir Jaha on 2026-11-08, and Ratu Devi as ROTASI Admin at Jayanti on 2026-11-09
+  assert.equal(bkpEnv.ctx.saveJadwalHarian({
+    idPegawai: 'EMP402', nama: 'Sari Magang', outlet: 'YZ_ MDP PASIR JAHA BALARAJA', posisiPenugasan: 'Admin',
+    jamMasuk: '08:00', jamPulang: '20:00', jenisPenugasan: 'BACKUP', statusJadwal: 'DIJADWALKAN', tanggal: '2026-11-08'
+  }, bkpOwnTok).status, 'success');
+  assert.equal(bkpEnv.ctx.saveJadwalHarian({
+    idPegawai: 'EMP401', nama: 'Ratu Devi', outlet: 'YZ_ MDP JAYANTI CIKANDE', posisiPenugasan: 'Admin',
+    jamMasuk: '08:00', jamPulang: '20:00', jenisPenugasan: 'ROTASI', statusJadwal: 'DIJADWALKAN', tanggal: '2026-11-09'
+  }, bkpOwnTok).status, 'success');
+
+  // MX-8: Scheduled BACKUP without check-in must NOT show BKP marker or count in ringkasan.backup
+  const beforeCheckIn = bkpEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026 }, bkpOwnTok);
+  assert.equal(beforeCheckIn.status, 'success');
+  const sariBefore = beforeCheckIn.data.pegawai.find((p) => p.nama === 'Sari Magang');
+  assert.equal(sariBefore.cells[7].statusKode, '-');
+  assert.ok(!sariBefore.cells[7].backupKode, 'Unchecked-in BACKUP schedule must not have backupKode');
+  assert.equal(sariBefore.ringkasan.backup, 0);
+  assert.equal(beforeCheckIn.data.grandTotal.backup, 0);
+
+  // MX-9: After Sari checks in late (08:15 vs Admin Backup 08:00) and Ratu checks in on ROTASI (07:55), both markers & BKP summary appear
+  const sariIn = bkpEnv.ctx.processForm({
+    nama: 'Sari Magang', idPegawai: 'EMP402', posisi: 'Admin',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: 'Backup Admin telat 15m', image: ''
+  }, { employeeToken: tokSari });
+  assert.equal(sariIn.status, 'success', sariIn.message);
+
+  bkpEnv.setTimeIso('2026-11-09T07:55:00+07:00');
+  const bkpOwnTok2 = bkpEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokRatu2 = loginTestEmployee(bkpEnv, bkpOwnTok2, 'Ratu Devi', 'EMP401', '123456', 'bkp', '081200000401');
+  const ratuRotIn = bkpEnv.ctx.processForm({
+    nama: 'Ratu Devi', idPegawai: 'EMP401', posisi: 'Admin',
+    outlet: 'YZ_ MDP JAYANTI CIKANDE', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokRatu2 });
+  assert.equal(ratuRotIn.status, 'success', ratuRotIn.message);
+
+  const afterCheckIn = bkpEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026 }, bkpOwnTok2);
+  const sariRow = afterCheckIn.data.pegawai.find((p) => p.nama === 'Sari Magang');
+  const ratuRotRow = afterCheckIn.data.pegawai.find((p) => p.nama === 'Ratu Devi');
+  assert.equal(sariRow.cells[7].statusKode, 'T');
+  assert.equal(sariRow.cells[7].menitTelat, 15);
+  assert.equal(sariRow.cells[7].backupKode, 'BKP');
+  assert.equal(sariRow.cells[7].jenisPenugasan, 'BACKUP');
+  assert.equal(sariRow.cells[7].posisiTugas, 'Admin');
+  assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*BACKUP Admin/);
+  assert.equal(sariRow.ringkasan.backup, 1);
+
+  assert.equal(ratuRotRow.cells[8].statusKode, 'H');
+  assert.equal(ratuRotRow.cells[8].backupKode, 'ROT');
+  assert.equal(ratuRotRow.cells[8].outletTugas, 'YZ_ MDP JAYANTI CIKANDE');
+  assert.equal(ratuRotRow.ringkasan.backup, 1);
+  assert.equal(afterCheckIn.data.grandTotal.backup, 2);
+
+  const bkpPdf = bkpEnv.ctx.exportLaporanBulananPDF({ bulan: 11, tahun: 2026 }, bkpOwnTok2);
+  assert.equal(bkpPdf.status, 'success');
+  assert.match(bkpPdf.html, /<th[^>]*>BKP<\/th>/);
+  assert.match(bkpPdf.html, /\[BKP\]/);
+  assert.match(bkpPdf.html, /\[ROT\]/);
+
+  // MX-10: Cross-position / cross-outlet check-in without explicit JadwalHarian still detects BKP fallback
+  bkpEnv.setTimeIso('2026-11-10T08:00:00+07:00');
+  const bkpOwnTok3 = bkpEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokSari3 = loginTestEmployee(bkpEnv, bkpOwnTok3, 'Sari Magang', 'EMP402', '123456', 'bkp', '081200000402');
+  const sariCrossIn = bkpEnv.ctx.processForm({
+    nama: 'Sari Magang', idPegawai: 'EMP402', posisi: 'Admin',
+    outlet: 'YZ_ MDP JAYANTI CIKANDE', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokSari3 });
+  assert.equal(sariCrossIn.status, 'success', sariCrossIn.message);
+
+  const afterCross = bkpEnv.ctx.getLaporanBulananMatriks({ bulan: 11, tahun: 2026 }, bkpOwnTok3);
+  const sariCrossRow = afterCross.data.pegawai.find((p) => p.nama === 'Sari Magang');
+  assert.equal(sariCrossRow.cells[9].backupKode, 'BKP');
+  assert.equal(sariCrossRow.ringkasan.backup, 2);
+  assert.equal(afterCross.data.grandTotal.backup, 3);
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 10 MATRIX TESTS (101 TOTAL) PASSED SUCCESSFULLY');
+
 
 
 

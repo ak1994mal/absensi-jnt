@@ -298,6 +298,10 @@ export interface MatrixCellItem {
   statusDetail: string;
   menitTelat: number;
   jamMasukTarget?: string;
+  jenisPenugasan?: JenisPenugasan | string;
+  backupKode?: 'BKP' | 'ROT' | '';
+  posisiTugas?: string;
+  outletTugas?: string;
   rowIndexAbsensi: number | null;
   rowIndexKetidakhadiran: number | null;
 }
@@ -309,6 +313,7 @@ export interface MatrixRingkasan {
   izin: number;
   alpa: number;
   libur: number;
+  backup?: number;
   totalMenitKerja: number;
   totalJamKerja: string;
   totalLembur: number;

@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-03-v2.12.0-attendance-matrix";
+const BACKEND_VERSION = "2026-12-05-v2.12.1-matrix-backup-indicator";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -8067,6 +8067,69 @@ function cancelActiveKetidakhadiranOnDate(ss, emp, tanggalDmy, ownerName, reason
   return cancelled;
 }
 
+function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefault, empOutletDefault, pres) {
+  const dateNameKey = tanggalDmy + "|" + normalizeTextKey(empNama);
+  const normOut = pres.outlet && pres.outlet !== "-" ? normalizeOutletKey(pres.outlet) : "";
+  const cleanJd = parseSheetTime(pres.jamDatang);
+
+  let jenisPenugasan = "";
+  let posisiTugas = pres.posisi || empPosisiDefault || "-";
+  let outletTugas = pres.outlet || empOutletDefault || "-";
+
+  // 1. Cek SnapshotAbsensi (rekaman akurat saat absen masuk)
+  const snaps = (lookup.snapByDateAndName && lookup.snapByDateAndName[dateNameKey]) || [];
+  let snap = isValidHHMM(cleanJd)
+    ? snaps.find(function(s) {
+        return (!normOut || normalizeOutletKey(s.outlet) === normOut) && s.waktuDatang === cleanJd;
+      })
+    : null;
+  if (!snap && snaps.length > 0) {
+    snap = snaps.find(function(s) { return !normOut || normalizeOutletKey(s.outlet) === normOut; }) || snaps[0];
+  }
+  if (snap && snap.jenisPenugasan) {
+    jenisPenugasan = String(snap.jenisPenugasan).trim().toUpperCase();
+    if (snap.posisiPenugasan) posisiTugas = snap.posisiPenugasan;
+    if (snap.outlet) outletTugas = snap.outlet;
+  }
+
+  // 2. Fallback ke JadwalHarian aktif jika SnapshotAbsensi kosong atau NORMAL
+  if (!jenisPenugasan || jenisPenugasan === "NORMAL") {
+    const jadwals = (lookup.jadwalByDateAndName && lookup.jadwalByDateAndName[dateNameKey]) || [];
+    if (jadwals.length > 0) {
+      const jMatch = jadwals.find(function(j) { return !normOut || normalizeOutletKey(j.outlet) === normOut; }) || jadwals[0];
+      if (jMatch && jMatch.jenisPenugasan && String(jMatch.jenisPenugasan).trim().toUpperCase() !== "NORMAL") {
+        jenisPenugasan = String(jMatch.jenisPenugasan).trim().toUpperCase();
+        if (jMatch.posisiPenugasan) posisiTugas = jMatch.posisiPenugasan;
+        if (jMatch.outlet) outletTugas = jMatch.outlet;
+      }
+    }
+  }
+
+  // 3. Deteksi lintas posisi / lintas outlet (mis. Magang atau Admin outlet lain mem-backup)
+  if (!jenisPenugasan || jenisPenugasan === "NORMAL") {
+    const posDiff = empPosisiDefault && empPosisiDefault !== "-" && pres.posisi && pres.posisi !== "-" &&
+      normalizeTextKey(pres.posisi) !== normalizeTextKey(empPosisiDefault);
+    const outDiff = empOutletDefault && empOutletDefault !== "-" && pres.outlet && pres.outlet !== "-" &&
+      normalizeOutletKey(pres.outlet) !== normalizeOutletKey(empOutletDefault);
+    if (posDiff || outDiff) {
+      jenisPenugasan = "BACKUP";
+    } else {
+      jenisPenugasan = "NORMAL";
+    }
+  }
+
+  let backupKode = "";
+  if (jenisPenugasan === "ROTASI") backupKode = "ROT";
+  else if (jenisPenugasan === "BACKUP" || jenisPenugasan === "PENGGANTI") backupKode = "BKP";
+
+  return {
+    jenisPenugasan: jenisPenugasan,
+    backupKode: backupKode,
+    posisiTugas: posisiTugas || "-",
+    outletTugas: outletTugas || "-"
+  };
+}
+
 function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi) {
   const dayHeaders = buildMatrixDayHeaders(bulan, tahun);
   const jumlahHari = dayHeaders.length;
@@ -8179,6 +8242,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     izin: 0,
     alpa: 0,
     libur: 0,
+    backup: 0,
     totalMenitKerja: 0,
     totalJamKerja: "0j 0m",
     totalLembur: 0,
@@ -8211,6 +8275,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       izin: 0,
       alpa: 0,
       libur: 0,
+      backup: 0,
       totalMenitKerja: 0,
       totalJamKerja: "0j 0m",
       totalLembur: 0,
@@ -8230,6 +8295,9 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, hdr.tanggalDmy, emp.nama, effOutlet, effPosisi, pres.jamDatang);
         const arrivalInfo = computeArrivalStatusDetail(pres.jamDatang, targetInfo.jamMasukTarget, pres.statusMasuk, targetInfo.isHoursActive);
 
+        // Deteksi penugasan BACKUP / ROTASI hanya setelah pegawai absen masuk
+        const assignInfo = resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres);
+
         const isTelat = pres.statusMasuk === "TELAT";
         const statusKode = isTelat ? "T" : "H";
         const menitTelat = (isTelat && arrivalInfo.selisihMasukMenit > 0) ? arrivalInfo.selisihMasukMenit : 0;
@@ -8237,9 +8305,14 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
 
         ringkasan.hadir += 1;
         if (isTelat) ringkasan.terlambat += 1;
+        if (assignInfo.backupKode) ringkasan.backup += 1;
         ringkasan.totalMenitKerja += work.menit;
         ringkasan.totalLembur += work.lembur;
         ringkasan.totalMenitTelat += menitTelat;
+
+        const fullDetail = assignInfo.backupKode
+          ? (arrivalInfo.statusMasukDetail + " • " + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + (assignInfo.outletTugas && assignInfo.outletTugas !== "-" ? (" @ " + assignInfo.outletTugas) : ""))
+          : arrivalInfo.statusMasukDetail;
 
         barisMasuk.push(pres.jamDatang);
         barisPulang.push(pres.jamPulang || "-");
@@ -8250,9 +8323,13 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
           jamMasuk: pres.jamDatang,
           jamPulang: pres.jamPulang || "-",
           statusKode: statusKode,
-          statusDetail: arrivalInfo.statusMasukDetail,
+          statusDetail: fullDetail,
           menitTelat: menitTelat,
           jamMasukTarget: targetInfo.jamMasukTarget,
+          jenisPenugasan: assignInfo.jenisPenugasan,
+          backupKode: assignInfo.backupKode,
+          posisiTugas: assignInfo.posisiTugas,
+          outletTugas: assignInfo.outletTugas,
           rowIndexAbsensi: pres.rowIndex,
           rowIndexKetidakhadiran: null
         });
@@ -8331,6 +8408,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     grandTotal.izin += ringkasan.izin;
     grandTotal.alpa += ringkasan.alpa;
     grandTotal.libur += ringkasan.libur;
+    grandTotal.backup += ringkasan.backup;
     grandTotal.totalMenitKerja += ringkasan.totalMenitKerja;
     grandTotal.totalLembur += ringkasan.totalLembur;
     grandTotal.totalMenitTelat += ringkasan.totalMenitTelat;
@@ -8525,9 +8603,9 @@ function updateAbsensiMatriks(data, ownerToken) {
           const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
           const snapKey = targetDmy + "|" + normalizeTextKey(emp.nama) + "|" + normalizeOutletKey(rowOutlet) + "|" + cleanJd;
           prependDataRow(snapshotSheet, [
-            snapKey, targetDmy, emp.idPegawai || "", emp.nama, "", rowOutlet,
-            rowPosisi, rowPosisi, targets.jamMasukTarget, targets.jamPulangTarget,
-            "NORMAL", "MATRIKS_ENTRY", cleanJd
+            snapKey, targetDmy, emp.idPegawai || "", emp.nama, eff.idJadwal || "", rowOutlet,
+            eff.posisiPermanen || rowPosisi, eff.posisiPenugasan || rowPosisi, targets.jamMasukTarget, targets.jamPulangTarget,
+            eff.jenisPenugasan || "NORMAL", "MATRIKS_ENTRY", cleanJd
           ]);
         }
       }
@@ -8663,9 +8741,9 @@ function updateAbsensiMatriks(data, ownerToken) {
           const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
           const snapKey = targetDmy + "|" + normalizeTextKey(emp.nama) + "|" + normalizeOutletKey(rowOutlet) + "|" + defaultJd;
           prependDataRow(snapshotSheet, [
-            snapKey, targetDmy, emp.idPegawai || "", emp.nama, "", rowOutlet,
-            rowPosisi, rowPosisi, targetIn, targets.jamPulangTarget || "20:00",
-            "NORMAL", "MATRIKS_ENTRY", defaultJd
+            snapKey, targetDmy, emp.idPegawai || "", emp.nama, eff.idJadwal || "", rowOutlet,
+            eff.posisiPermanen || rowPosisi, eff.posisiPenugasan || rowPosisi, targetIn, targets.jamPulangTarget || "20:00",
+            eff.jenisPenugasan || "NORMAL", "MATRIKS_ENTRY", defaultJd
           ]);
         }
       }
@@ -8742,7 +8820,7 @@ function exportLaporanBulananPDF(data, ownerToken) {
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + h.day + "</th>";
   });
-  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
+  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + escapeHtmlBasic(h.hariSingkat) + "</th>";
   });
@@ -8751,9 +8829,11 @@ function exportLaporanBulananPDF(data, ownerToken) {
   matrix.pegawai.forEach(function(p, idx) {
     html += "<tr><td rowspan='2'>" + (idx + 1) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.nama) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.posisi) + "</td><td>Masuk</td>";
     p.cells.forEach(function(c) {
-      html += "<td>" + escapeHtmlBasic(c.jamMasuk !== "-" ? c.jamMasuk : c.statusKode) + "</td>";
+      const val = c.jamMasuk !== "-" ? (c.jamMasuk + (c.backupKode ? (" [" + c.backupKode + "]") : "")) : c.statusKode;
+      const bg = c.backupKode && c.statusKode !== "T" ? " style='background:#faf5ff;'" : "";
+      html += "<td" + bg + ">" + escapeHtmlBasic(val) + "</td>";
     });
-    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
+    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + (p.ringkasan.backup || 0) + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
     html += "<tr><td>Pulang</td>";
     p.cells.forEach(function(c) {
       html += "<td>" + escapeHtmlBasic(c.jamPulang) + "</td>";

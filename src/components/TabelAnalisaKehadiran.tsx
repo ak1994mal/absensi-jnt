@@ -57,8 +57,15 @@ const STATUS_CHOICES: { value: MatrixStatusKode; label: string }[] = [
   { value: '-', label: '- (Kosong)' }
 ];
 
-function getCellBackgroundClass(statusKode: MatrixStatusKode, isSunday: boolean): string {
+function getCellBackgroundClass(
+  statusKode: MatrixStatusKode,
+  isSunday: boolean,
+  backupKode?: 'BKP' | 'ROT' | ''
+): string {
   if (statusKode === 'T') return 'bg-orange-100/90';
+  if (backupKode && statusKode === 'H') {
+    return backupKode === 'ROT' ? 'bg-indigo-50/90' : 'bg-purple-50/90';
+  }
   if (statusKode === 'A') return 'bg-red-100/90';
   if (statusKode === 'S') return 'bg-sky-50';
   if (statusKode === 'I') return 'bg-amber-50';
@@ -404,8 +411,8 @@ export default function TabelAnalisaKehadiran({
     const titleRow = [`TABEL ANALISA KEHADIRAN PEGAWAI — ${periodLabel.toUpperCase()}`];
     const metaRow = [`Outlet: ${outletLabel} | Posisi: ${posisiLabel}`];
 
-    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat'];
-    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', ''];
+    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'BKP', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat'];
+    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', '', ''];
 
     const aoa: (string | number)[][] = [titleRow, metaRow, [], headerRow1, headerRow2];
     const merges: XLSX.Range[] = [
@@ -418,7 +425,7 @@ export default function TabelAnalisaKehadiran({
       { s: { r: 3, c: 3 }, e: { r: 4, c: 3 } }
     ];
     const summaryStartCol = 4 + days.length;
-    for (let sc = 0; sc < 9; sc++) {
+    for (let sc = 0; sc < 10; sc++) {
       merges.push({ s: { r: 3, c: summaryStartCol + sc }, e: { r: 4, c: summaryStartCol + sc } });
     }
 
@@ -426,7 +433,13 @@ export default function TabelAnalisaKehadiran({
       const rMasuk = aoa.length;
       const masukCells = emp.cells.map((c) => {
         if (c.jamMasuk !== '-') {
-          return c.statusKode === 'T' && c.menitTelat > 0 ? `${c.jamMasuk} (${c.statusDetail})` : c.jamMasuk;
+          const bkpTag = c.backupKode
+            ? ` [${c.backupKode}: ${c.posisiTugas || '-'} @ ${c.outletTugas || '-'}]`
+            : '';
+          if (c.statusKode === 'T' && c.menitTelat > 0) {
+            return `${c.jamMasuk} (${c.statusDetail})${bkpTag}`;
+          }
+          return `${c.jamMasuk}${bkpTag}`;
         }
         return c.statusKode;
       });
@@ -444,6 +457,7 @@ export default function TabelAnalisaKehadiran({
         emp.ringkasan.izin,
         emp.ringkasan.alpa,
         emp.ringkasan.libur,
+        emp.ringkasan.backup ?? 0,
         emp.ringkasan.totalJamKerja,
         emp.ringkasan.totalLembur,
         emp.ringkasan.totalMenitTelat
@@ -454,13 +468,13 @@ export default function TabelAnalisaKehadiran({
         '',
         'Pulang',
         ...pulangCells,
-        '', '', '', '', '', '', '', '', ''
+        '', '', '', '', '', '', '', '', '', ''
       ]);
 
       merges.push({ s: { r: rMasuk, c: 0 }, e: { r: rMasuk + 1, c: 0 } });
       merges.push({ s: { r: rMasuk, c: 1 }, e: { r: rMasuk + 1, c: 1 } });
       merges.push({ s: { r: rMasuk, c: 2 }, e: { r: rMasuk + 1, c: 2 } });
-      for (let sc = 0; sc < 9; sc++) {
+      for (let sc = 0; sc < 10; sc++) {
         merges.push({
           s: { r: rMasuk, c: summaryStartCol + sc },
           e: { r: rMasuk + 1, c: summaryStartCol + sc }
@@ -481,6 +495,7 @@ export default function TabelAnalisaKehadiran({
       gt.izin,
       gt.alpa,
       gt.libur,
+      gt.backup ?? 0,
       gt.totalJamKerja,
       gt.totalLembur,
       gt.totalMenitTelat
@@ -493,12 +508,13 @@ export default function TabelAnalisaKehadiran({
       { wch: 24 },
       { wch: 14 },
       { wch: 8 },
-      ...days.map(() => ({ wch: 10 })),
+      ...days.map(() => ({ wch: 11 })),
       { wch: 5 },
       { wch: 5 },
       { wch: 5 },
       { wch: 5 },
       { wch: 5 },
+      { wch: 6 },
       { wch: 6 },
       { wch: 13 },
       { wch: 10 },
@@ -719,7 +735,7 @@ export default function TabelAnalisaKehadiran({
                   Tanggal ({matrixData.periodeLabel})
                 </th>
                 <th
-                  colSpan={9}
+                  colSpan={10}
                   className="bg-slate-100 border border-slate-200 border-l-2 border-l-slate-300 px-2 py-1 text-center font-bold tracking-wide uppercase text-[11px]"
                 >
                   Ringkasan
@@ -779,6 +795,13 @@ export default function TabelAnalisaKehadiran({
                   className="border border-slate-200 bg-slate-100 text-slate-700 min-w-[40px] px-1.5 py-1 text-center font-bold"
                 >
                   LIB
+                </th>
+                <th
+                  rowSpan={2}
+                  title="Total Hari Admin Backup / Rotasi (dihitung setelah absen masuk)"
+                  className="border border-slate-200 bg-purple-50 text-purple-800 min-w-[42px] px-1.5 py-1 text-center font-bold"
+                >
+                  BKP
                 </th>
                 <th
                   rowSpan={2}
@@ -855,7 +878,7 @@ export default function TabelAnalisaKehadiran({
                       {emp.cells.map((cell, dayIdx) => {
                         const hdr = matrixData.dayHeaders[dayIdx];
                         const isSunday = !!hdr?.isSunday;
-                        const cellBg = getCellBackgroundClass(cell.statusKode, isSunday);
+                        const cellBg = getCellBackgroundClass(cell.statusKode, isSunday, cell.backupKode);
                         const editId = `${empKey}|${cell.day}|masuk`;
                         const isEditing = editingKey === editId;
                         const chipLabel = formatStatusChipText(cell);
@@ -863,29 +886,47 @@ export default function TabelAnalisaKehadiran({
                         return (
                           <td
                             key={`in-${empKey}-${cell.day}`}
-                            title={cell.statusDetail && cell.statusDetail !== '-' ? `${cell.tanggalDmy}: ${cell.statusDetail}` : cell.tanggalDmy}
+                            title={
+                              cell.statusDetail && cell.statusDetail !== '-'
+                                ? `${cell.tanggalDmy}: ${cell.statusDetail}`
+                                : cell.tanggalDmy
+                            }
                             className={`border border-slate-200 px-1 py-0.5 text-center h-[38px] align-middle ${cellBg}`}
                           >
                             <div className="flex flex-col items-center justify-center gap-0.5 leading-tight">
-                              {/* Status selector */}
-                              <select
-                                aria-label={`Status ${emp.nama} tanggal ${cell.day}`}
-                                value={cell.statusKode}
-                                onChange={(e) =>
-                                  handleStatusChange(emp, cell, e.target.value as MatrixStatusKode)
-                                }
-                                className={`no-print text-[9px] font-bold px-1 py-0 rounded border cursor-pointer outline-none max-w-[60px] text-center appearance-none ${getStatusBadgeClass(
-                                  cell.statusKode
-                                )}`}
-                              >
-                                {STATUS_CHOICES.map((opt) => (
-                                  <option key={opt.value} value={opt.value}>
-                                    {opt.value === cell.statusKode ? chipLabel : opt.label}
-                                  </option>
-                                ))}
-                              </select>
+                              {/* Status selector + optional BKP/ROT marker */}
+                              <div className="flex items-center justify-center gap-0.5">
+                                <select
+                                  aria-label={`Status ${emp.nama} tanggal ${cell.day}`}
+                                  value={cell.statusKode}
+                                  onChange={(e) =>
+                                    handleStatusChange(emp, cell, e.target.value as MatrixStatusKode)
+                                  }
+                                  className={`no-print text-[9px] font-bold px-1 py-0 rounded border cursor-pointer outline-none max-w-[60px] text-center appearance-none ${getStatusBadgeClass(
+                                    cell.statusKode
+                                  )}`}
+                                >
+                                  {STATUS_CHOICES.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.value === cell.statusKode ? chipLabel : opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                {cell.backupKode && (
+                                  <span
+                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight ${
+                                      cell.backupKode === 'ROT'
+                                        ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                                        : 'bg-purple-100 text-purple-800 border-purple-300'
+                                    }`}
+                                  >
+                                    {cell.backupKode}
+                                  </span>
+                                )}
+                              </div>
                               <span className="print-only text-[7px] font-bold">
                                 {chipLabel !== '-' ? chipLabel : ''}
+                                {cell.backupKode ? ` [${cell.backupKode}]` : ''}
                               </span>
 
                               {/* Masuk time inline editor */}
@@ -958,6 +999,12 @@ export default function TabelAnalisaKehadiran({
                       </td>
                       <td
                         rowSpan={2}
+                        className="border border-slate-200 bg-purple-50/40 px-1.5 py-1.5 text-center font-mono tabular-nums font-bold text-purple-800 align-middle"
+                      >
+                        {emp.ringkasan.backup ?? 0}
+                      </td>
+                      <td
+                        rowSpan={2}
                         className="border border-slate-200 bg-white px-2 py-1.5 text-right font-mono tabular-nums font-semibold text-slate-800 align-middle whitespace-nowrap"
                       >
                         {emp.ringkasan.totalJamKerja}
@@ -984,13 +1031,18 @@ export default function TabelAnalisaKehadiran({
                       {emp.cells.map((cell, dayIdx) => {
                         const hdr = matrixData.dayHeaders[dayIdx];
                         const isSunday = !!hdr?.isSunday;
-                        const cellBg = getCellBackgroundClass(cell.statusKode, isSunday);
+                        const cellBg = getCellBackgroundClass(cell.statusKode, isSunday, cell.backupKode);
                         const editId = `${empKey}|${cell.day}|pulang`;
                         const isEditing = editingKey === editId;
 
                         return (
                           <td
                             key={`out-${empKey}-${cell.day}`}
+                            title={
+                              cell.backupKode && cell.statusDetail && cell.statusDetail !== '-'
+                                ? `${cell.tanggalDmy}: ${cell.statusDetail}`
+                                : undefined
+                            }
                             className={`border border-slate-200 px-1 py-0.5 text-center h-[34px] align-middle ${cellBg}`}
                           >
                             {isEditing ? (
@@ -1060,6 +1112,9 @@ export default function TabelAnalisaKehadiran({
                 <td className="border border-slate-200 px-1.5 py-2 text-center font-mono tabular-nums text-slate-700">
                   {matrixData.grandTotal.libur}
                 </td>
+                <td className="border border-slate-200 bg-purple-50/60 px-1.5 py-2 text-center font-mono tabular-nums text-purple-800">
+                  {matrixData.grandTotal.backup ?? 0}
+                </td>
                 <td className="border border-slate-200 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                   {matrixData.grandTotal.totalJamKerja}
                 </td>
@@ -1095,6 +1150,12 @@ export default function TabelAnalisaKehadiran({
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="px-1.5 py-0.5 rounded border bg-slate-200 text-slate-700 border-slate-300 font-bold text-[10px]">LIB</span> Libur
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px]">BKP</span> Admin Backup / Pengganti (setelah absen masuk)
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (setelah absen masuk)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-3 h-3 rounded bg-gray-200 border border-slate-300 inline-block" /> Minggu (M)
