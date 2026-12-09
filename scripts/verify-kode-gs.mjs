@@ -2269,7 +2269,136 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.deepEqual(Array.from(afterPartial.data.feishuPositions), []);
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 10 MATRIX + 4 FEISHU TESTS (105 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// MATRIX INLINE POSITION OVERRIDE TESTS (MX-11 .. MX-13)
+// ==================================================================================
+{
+  const posEnv = createGasEnv('2026-11-10T08:30:00+07:00', {
+    extraEmployees: [
+      ["Farasatul Mu'izzah", 'EMP501', 'fara@jnt.test', 'p', '081200000501', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  posEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  posEnv.sheets.get('Settings').rows[6][1] = '10';
+  posEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Magang', '09:00', '17:00', 'TRUE']
+  ];
+  const posOwnTok = posEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(posEnv.ctx.savePenempatan({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
+    posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01'
+  }, posOwnTok).status, 'success');
+  const tokFara = loginTestEmployee(posEnv, posOwnTok, "Farasatul Mu'izzah", 'EMP501', '123456', 'posovr', '081200000501');
+
+  // Seed check-in 08:30 & check-out 19:00 on 10/11/2026 as Magang (09:00-17:00)
+  const checkInRes = posEnv.ctx.processForm({
+    nama: "Farasatul Mu'izzah", idPegawai: 'EMP501', posisi: 'Magang',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokFara });
+  assert.equal(checkInRes.status, 'success', checkInRes.message);
+
+  posEnv.setTimeIso('2026-11-10T19:00:00+07:00');
+  const posOwnTok2 = posEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokFara2 = loginTestEmployee(posEnv, posOwnTok2, "Farasatul Mu'izzah", 'EMP501', '123456', 'posovr', '081200000501');
+  const checkOutRes = posEnv.ctx.processForm({
+    nama: "Farasatul Mu'izzah", idPegawai: 'EMP501', posisi: 'Magang',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'PULANG', alasan: '', image: ''
+  }, { employeeToken: tokFara2 });
+  assert.equal(checkOutRes.status, 'success', checkOutRes.message);
+
+  const absSheet = posEnv.sheets.get('Data_Absensi');
+  const rowsBeforeReject = absSheet.rows.length;
+
+  // MX-11: Validation & Unattended Date Rejection
+  const emptyPosRes = posEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '10/11/2026', field: 'posisi', value: ''
+  }, posOwnTok2);
+  assert.equal(emptyPosRes.status, 'error');
+
+  const invalidPosRes = posEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '10/11/2026', field: 'posisi', value: 'Direktur'
+  }, posOwnTok2);
+  assert.equal(invalidPosRes.status, 'error');
+  assert.match(invalidPosRes.message, /tidak terdaftar/i);
+
+  const unattendedRes = posEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '11/11/2026', field: 'posisi', value: 'Admin'
+  }, posOwnTok2);
+  assert.equal(unattendedRes.status, 'error');
+  assert.match(unattendedRes.message, /belum memiliki absensi|sudah absen/i);
+  assert.equal(absSheet.rows.length, rowsBeforeReject, 'Unattended date rejection must not insert fake rows');
+
+  // MX-12: Single-Day Position Override (Magang -> Admin) + Recalculation + Snapshot & Audit Sync
+  const overrideRes = posEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '10/11/2026', field: 'posisi', value: 'Admin'
+  }, posOwnTok2);
+  assert.equal(overrideRes.status, 'success', overrideRes.message);
+
+  const activeAbsRow = absSheet.rows.find((r, idx) => idx > 0 && r[1] === "Farasatul Mu'izzah" && r[7] !== 'DIBATALKAN');
+  assert.ok(activeAbsRow);
+  assert.equal(activeAbsRow[2], 'Admin');
+  assert.equal(activeAbsRow[7], 'TELAT');
+  assert.equal(activeAbsRow[8], 'PULANG CEPAT');
+  assert.equal(activeAbsRow[15], 'Owner');
+  const origSnap = JSON.parse(String(activeAbsRow[17] || '{}'));
+  assert.equal(origSnap.before && origSnap.before.posisi, 'Magang');
+  assert.equal(origSnap.after && origSnap.after.posisi, 'Admin');
+
+  const snaps = posEnv.ctx.readAllSnapshotRows(posEnv.ctx.getSpreadsheet());
+  const updatedSnap = snaps.find((s) => s.tanggal === '10/11/2026' && s.nama === "Farasatul Mu'izzah");
+  assert.ok(updatedSnap);
+  assert.equal(updatedSnap.posisiPenugasan, 'Admin');
+  assert.equal(updatedSnap.jamMasukEfektif, '08:00');
+  assert.equal(updatedSnap.jamPulangEfektif, '20:00');
+  assert.equal(updatedSnap.jenisPenugasan, 'BACKUP');
+  assert.equal(updatedSnap.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
+
+  const cell10 = overrideRes.data.employeeRow.cells[9];
+  assert.equal(cell10.statusKode, 'T');
+  assert.equal(cell10.menitTelat, 30);
+  assert.equal(cell10.backupKode, 'BKP');
+  assert.equal(cell10.posisiTugas, 'Admin');
+  assert.match(cell10.statusDetail, /TELAT 30m/);
+  assert.match(cell10.statusDetail, /BACKUP Admin/);
+  assert.equal(overrideRes.data.employeeRow.ringkasan.backup, 1);
+
+  const auditLogsRes = posEnv.ctx.getAuditLogs({ action: 'updateAbsensiMatriks', limit: 20 }, posOwnTok2);
+  assert.equal(auditLogsRes.status, 'success');
+  assert.ok(auditLogsRes.data.some((l) => String(l.details || '').includes('Owner mengubah posisi dari Magang ke Admin')));
+
+  // MX-13: Revert Override Back to Default Position (Admin -> Magang) even if JadwalHarian had BACKUP
+  assert.equal(posEnv.ctx.saveJadwalHarian({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
+    posisiPenugasan: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', jenisPenugasan: 'BACKUP',
+    statusJadwal: 'DIJADWALKAN', tanggal: '2026-11-10'
+  }, posOwnTok2).status, 'success');
+
+  const revertRes = posEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '10/11/2026', field: 'posisi', value: 'Magang'
+  }, posOwnTok2);
+  assert.equal(revertRes.status, 'success', revertRes.message);
+
+  const revertedAbsRow = absSheet.rows.find((r, idx) => idx > 0 && r[1] === "Farasatul Mu'izzah" && r[7] !== 'DIBATALKAN');
+  assert.equal(revertedAbsRow[2], 'Magang');
+  assert.equal(revertedAbsRow[7], 'TEPAT WAKTU');
+  assert.equal(revertedAbsRow[8], 'NORMAL');
+
+  const revertedSnap = posEnv.ctx.readAllSnapshotRows(posEnv.ctx.getSpreadsheet()).find((s) => s.tanggal === '10/11/2026' && s.nama === "Farasatul Mu'izzah");
+  assert.equal(revertedSnap.posisiPenugasan, 'Magang');
+  assert.equal(revertedSnap.jenisPenugasan, 'NORMAL');
+  assert.equal(revertedSnap.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
+
+  const cellAfterRevert = revertRes.data.employeeRow.cells[9];
+  assert.equal(cellAfterRevert.statusKode, 'H');
+  assert.equal(cellAfterRevert.backupKode, '');
+  assert.match(cellAfterRevert.statusDetail, /TEPAT WAKTU \(Lebih Awal 30m\)/);
+  assert.equal(revertRes.data.employeeRow.ringkasan.backup, 0);
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU TESTS (108 TOTAL) PASSED SUCCESSFULLY');
+
 
 
 

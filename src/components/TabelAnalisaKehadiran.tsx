@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Download,
   Loader2,
+  Pencil,
   Printer,
   RefreshCw,
   Table as TableIcon,
@@ -144,6 +145,20 @@ export default function TabelAnalisaKehadiran({
     cell: MatrixCellItem;
     nextStatus: 'S' | 'I' | 'A';
     alasan: string;
+  } | null>(null);
+
+  // Last hovered date (YYYY-MM-DD) for position override modal default
+  const [hoveredTanggalYmd, setHoveredTanggalYmd] = useState<string>('');
+
+  // Inline Position Override modal ("Ubah Penugasan Posisi")
+  const [positionModal, setPositionModal] = useState<{
+    emp: MatrixPegawaiRow;
+    newPosisi: string;
+    tanggalYmd: string;
+    applyWholeMonth: boolean;
+    alasan: string;
+    submitting: boolean;
+    progressText: string;
   } | null>(null);
 
   const fetchSeqRef = useRef<number>(0);
@@ -387,6 +402,196 @@ export default function TabelAnalisaKehadiran({
     }
 
     commitCellMutation({ emp, cell, field: 'status', value: nextStatus });
+  };
+
+  const toYmdFromDmy = (dmy: string): string => {
+    const m = String(dmy || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+  };
+
+  const toDmyFromYmd = (ymd: string): string => {
+    const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+  };
+
+  const openPositionModal = (emp: MatrixPegawaiRow) => {
+    const attended = emp.cells.filter(
+      (c) => c.jamMasuk !== '-' && (c.statusKode === 'H' || c.statusKode === 'T')
+    );
+    const now = new Date();
+    const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const mm = String(bulan).padStart(2, '0');
+    const monthPrefix = `${tahun}-${mm}-`;
+
+    let defaultYmd = `${monthPrefix}01`;
+    if (hoveredTanggalYmd && hoveredTanggalYmd.startsWith(monthPrefix)) {
+      defaultYmd = hoveredTanggalYmd;
+    } else if (todayYmd.startsWith(monthPrefix)) {
+      defaultYmd = todayYmd;
+    } else if (attended.length > 0) {
+      defaultYmd = toYmdFromDmy(attended[attended.length - 1].tanggalDmy) || defaultYmd;
+    }
+
+    const alternatePos = mergedPositions.find(
+      (p) => p.toLowerCase().trim() !== emp.posisi.toLowerCase().trim()
+    );
+    setPositionModal({
+      emp,
+      newPosisi: alternatePos || emp.posisi || mergedPositions[0] || 'Admin',
+      tanggalYmd: defaultYmd,
+      applyWholeMonth: false,
+      alasan: '',
+      submitting: false,
+      progressText: ''
+    });
+  };
+
+  const handleSubmitPositionOverride = async () => {
+    if (!positionModal || !matrixData) return;
+    const { emp, newPosisi, tanggalYmd, applyWholeMonth, alasan } = positionModal;
+    if (!newPosisi.trim()) {
+      toast.error('Pilih posisi baru terlebih dahulu.');
+      return;
+    }
+
+    const attendedCells = emp.cells.filter(
+      (c) => c.jamMasuk !== '-' && (c.statusKode === 'H' || c.statusKode === 'T')
+    );
+
+    if (applyWholeMonth) {
+      if (attendedCells.length === 0) {
+        toast.error(`${emp.nama} belum memiliki absensi hadir pada bulan ini.`);
+        return;
+      }
+      setPositionModal((prev) =>
+        prev ? { ...prev, submitting: true, progressText: `Menyimpan 1 dari ${attendedCells.length} hari...` } : prev
+      );
+      setSavingCount((c) => c + 1);
+      let latestRow: MatrixPegawaiRow | null = null;
+      let latestGrand = matrixData.grandTotal;
+      let updatedCount = 0;
+
+      try {
+        for (let i = 0; i < attendedCells.length; i++) {
+          const targetCell = attendedCells[i];
+          setPositionModal((prev) =>
+            prev ? { ...prev, progressText: `Memproses ${i + 1}/${attendedCells.length} (${targetCell.tanggalDmy})...` } : prev
+          );
+          const res = await updateAbsensiMatriks({
+            idPegawai: emp.idPegawai,
+            nama: emp.nama,
+            tanggal: targetCell.tanggalDmy,
+            field: 'posisi',
+            value: newPosisi,
+            alasan: alasan.trim() || undefined,
+            filterOutlet,
+            filterPosisi
+          });
+          if (res?.authRequired) {
+            onRequireOwnerReauth();
+            toast.error(res.message || 'Sesi Owner berakhir. Silakan login ulang.');
+            setPositionModal(null);
+            return;
+          }
+          if (res?.status !== 'success') {
+            toast.error(res?.message || `Gagal memperbarui tanggal ${targetCell.tanggalDmy}.`);
+            if (updatedCount > 0) await fetchMatrix();
+            setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+            return;
+          }
+          updatedCount += 1;
+          if (res?.data?.employeeRow) latestRow = res.data.employeeRow;
+          if (res?.data?.grandTotal) latestGrand = res.data.grandTotal;
+        }
+
+        if (latestRow) {
+          setMatrixData((cur) => {
+            if (!cur) return cur;
+            return {
+              ...cur,
+              pegawai: cur.pegawai.map((p) =>
+                p.nama === emp.nama && p.idPegawai === emp.idPegawai ? (latestRow as MatrixPegawaiRow) : p
+              ),
+              grandTotal: latestGrand || cur.grandTotal
+            };
+          });
+        } else {
+          await fetchMatrix();
+        }
+        onDataMutated?.();
+        toast.success(`Posisi berhasil diubah menjadi ${newPosisi} (${updatedCount} hari hadir).`);
+        setPositionModal(null);
+      } catch (err: any) {
+        if (updatedCount > 0) await fetchMatrix();
+        toast.error(err?.message || 'Koneksi gagal saat memperbarui posisi.');
+        setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+      } finally {
+        setSavingCount((c) => Math.max(0, c - 1));
+      }
+      return;
+    }
+
+    // Single-date override
+    const targetDmy = toDmyFromYmd(tanggalYmd);
+    if (!targetDmy) {
+      toast.error('Pilih tanggal yang valid terlebih dahulu.');
+      return;
+    }
+    const matchedCell = emp.cells.find((c) => c.tanggalDmy === targetDmy);
+    if (!matchedCell || matchedCell.jamMasuk === '-' || (matchedCell.statusKode !== 'H' && matchedCell.statusKode !== 'T')) {
+      toast.error(`Pegawai belum memiliki absensi hadir pada tanggal ${targetDmy}. Perubahan posisi hanya dapat dilakukan pada tanggal yang sudah absen.`);
+      return;
+    }
+
+    setPositionModal((prev) => (prev ? { ...prev, submitting: true, progressText: 'Menyimpan...' } : prev));
+    setSavingCount((c) => c + 1);
+    try {
+      const res = await updateAbsensiMatriks({
+        idPegawai: emp.idPegawai,
+        nama: emp.nama,
+        tanggal: targetDmy,
+        field: 'posisi',
+        value: newPosisi,
+        alasan: alasan.trim() || undefined,
+        filterOutlet,
+        filterPosisi
+      });
+      if (res?.authRequired) {
+        onRequireOwnerReauth();
+        toast.error(res.message || 'Sesi Owner berakhir. Silakan login ulang.');
+        setPositionModal(null);
+        return;
+      }
+      if (res?.status !== 'success') {
+        toast.error(res?.message || 'Gagal mengubah posisi.');
+        setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+        return;
+      }
+      const returnedRow = res?.data?.employeeRow as MatrixPegawaiRow | null | undefined;
+      const returnedGrand = res?.data?.grandTotal;
+      if (returnedRow) {
+        setMatrixData((cur) => {
+          if (!cur) return cur;
+          return {
+            ...cur,
+            pegawai: cur.pegawai.map((p) =>
+              p.nama === emp.nama && p.idPegawai === emp.idPegawai ? returnedRow : p
+            ),
+            grandTotal: returnedGrand || cur.grandTotal
+          };
+        });
+      } else {
+        await fetchMatrix();
+      }
+      onDataMutated?.();
+      toast.success(`Posisi berhasil diubah menjadi ${newPosisi} (${targetDmy}).`);
+      setPositionModal(null);
+    } catch (err: any) {
+      toast.error(err?.message || 'Koneksi gagal saat mengubah posisi.');
+      setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+    } finally {
+      setSavingCount((c) => Math.max(0, c - 1));
+    }
   };
 
   const handlePrintPdf = () => {
@@ -866,10 +1071,32 @@ export default function TabelAnalisaKehadiran({
                       </td>
                       <td
                         rowSpan={2}
-                        className="sticky left-[198px] z-10 bg-white border border-slate-200 w-[92px] min-w-[92px] max-w-[92px] px-2 py-1.5 text-left text-[11px] font-medium text-slate-700 align-middle truncate"
-                        title={emp.posisi}
+                        className="sticky left-[198px] z-10 bg-white border border-slate-200 w-[92px] min-w-[92px] max-w-[92px] px-2 py-1.5 text-left text-[11px] font-medium text-slate-700 align-middle"
+                        title={`Klik untuk ubah penugasan posisi (${emp.posisi})`}
                       >
-                        {emp.posisi}
+                        <button
+                          type="button"
+                          onClick={() => openPositionModal(emp)}
+                          className="group w-full text-left flex items-center justify-between gap-1 hover:text-purple-800 cursor-pointer focus:outline-none"
+                        >
+                          <span className="truncate group-hover:underline font-medium">{emp.posisi}</span>
+                          <Pencil className="w-3 h-3 text-slate-400 group-hover:text-purple-700 shrink-0 no-print" />
+                        </button>
+                        {(() => {
+                          const overrideDays = emp.cells.filter(
+                            (c) =>
+                              c.jamMasuk !== '-' &&
+                              c.posisiTugas &&
+                              c.posisiTugas !== '-' &&
+                              c.posisiTugas.toLowerCase().trim() !== emp.posisi.toLowerCase().trim()
+                          ).length;
+                          if (overrideDays === 0) return null;
+                          return (
+                            <div className="text-[9px] font-semibold text-purple-700 truncate tabular-nums mt-0.5">
+                              {overrideDays}h override
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="sticky left-[290px] z-10 bg-slate-50 border border-slate-200 border-r-2 border-r-slate-300 w-[56px] min-w-[56px] max-w-[56px] px-1.5 py-1 text-center text-[10px] font-bold text-slate-600 h-[38px]">
                         Masuk
@@ -886,6 +1113,10 @@ export default function TabelAnalisaKehadiran({
                         return (
                           <td
                             key={`in-${empKey}-${cell.day}`}
+                            onMouseEnter={() => {
+                              const ymd = toYmdFromDmy(cell.tanggalDmy);
+                              if (ymd) setHoveredTanggalYmd(ymd);
+                            }}
                             title={
                               cell.statusDetail && cell.statusDetail !== '-'
                                 ? `${cell.tanggalDmy}: ${cell.statusDetail}`
@@ -1301,6 +1532,172 @@ export default function TabelAnalisaKehadiran({
                 Simpan Status
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Position Override Modal ("Ubah Penugasan Posisi") */}
+      {positionModal && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => !positionModal.submitting && setPositionModal(null)}
+        >
+          <div
+            className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">Ubah Penugasan Posisi</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  <strong className="text-slate-900">{positionModal.emp.nama}</strong> · Saat ini:{' '}
+                  <strong className="text-purple-800">{positionModal.emp.posisi}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={positionModal.submitting}
+                onClick={() => setPositionModal(null)}
+                aria-label="Tutup modal ubah posisi"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const attendedCells = positionModal.emp.cells.filter(
+                (c) => c.jamMasuk !== '-' && (c.statusKode === 'H' || c.statusKode === 'T')
+              );
+              const mm = String(bulan).padStart(2, '0');
+              const lastDay = String(matrixData?.jumlahHari || 31).padStart(2, '0');
+              const minYmd = `${tahun}-${mm}-01`;
+              const maxYmd = `${tahun}-${mm}-${lastDay}`;
+              const targetDmy = toDmyFromYmd(positionModal.tanggalYmd);
+              const matchedCell = positionModal.emp.cells.find((c) => c.tanggalDmy === targetDmy);
+              const hasAttendanceOnDate = !!(
+                matchedCell &&
+                matchedCell.jamMasuk !== '-' &&
+                (matchedCell.statusKode === 'H' || matchedCell.statusKode === 'T')
+              );
+
+              return (
+                <div className="space-y-3.5 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Posisi Baru
+                    </label>
+                    <select
+                      value={positionModal.newPosisi}
+                      disabled={positionModal.submitting}
+                      onChange={(e) =>
+                        setPositionModal({ ...positionModal, newPosisi: e.target.value })
+                      }
+                      className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-600 text-slate-800"
+                    >
+                      {mergedPositions.map((pos) => (
+                        <option key={pos} value={pos}>
+                          {pos}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Tanggal Penugasan
+                    </label>
+                    <input
+                      type="date"
+                      min={minYmd}
+                      max={maxYmd}
+                      value={positionModal.tanggalYmd}
+                      disabled={positionModal.submitting || positionModal.applyWholeMonth}
+                      onChange={(e) =>
+                        setPositionModal({ ...positionModal, tanggalYmd: e.target.value })
+                      }
+                      className="w-full min-h-[40px] px-3 py-2 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-600 disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                    {!positionModal.applyWholeMonth && (
+                      <p
+                        className={`mt-1.5 text-[11px] leading-snug ${
+                          hasAttendanceOnDate ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'
+                        }`}
+                      >
+                        {hasAttendanceOnDate
+                          ? `Absen masuk ${matchedCell?.jamMasuk} (${matchedCell?.posisiTugas || positionModal.emp.posisi}) — siap diperbarui & dihitung ulang.`
+                          : `Belum ada absensi hadir pada ${targetDmy || 'tanggal ini'}. Perubahan posisi hanya berlaku untuk tanggal yang sudah absen.`}
+                      </p>
+                    )}
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer hover:bg-purple-50/40 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={positionModal.applyWholeMonth}
+                      disabled={positionModal.submitting || attendedCells.length === 0}
+                      onChange={(e) =>
+                        setPositionModal({ ...positionModal, applyWholeMonth: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-purple-700 focus:ring-purple-600 cursor-pointer"
+                    />
+                    <div>
+                      <span className="font-bold text-slate-800 block">
+                        Terapkan ke seluruh bulan ini
+                      </span>
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        Perbarui {attendedCells.length} tanggal yang sudah memiliki absen hadir pada {matrixData?.periodeLabel}.
+                      </span>
+                    </div>
+                  </label>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Catatan Audit (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={positionModal.alasan}
+                      disabled={positionModal.submitting}
+                      onChange={(e) =>
+                        setPositionModal({ ...positionModal, alasan: e.target.value })
+                      }
+                      placeholder={`Misal: Backup ${positionModal.newPosisi}`}
+                      className="w-full min-h-[38px] px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-600"
+                    />
+                  </div>
+
+                  {positionModal.progressText && (
+                    <div className="flex items-center gap-2 text-xs font-semibold text-purple-800 bg-purple-50 border border-purple-200 px-3 py-2 rounded-lg">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>{positionModal.progressText}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={positionModal.submitting}
+                      onClick={() => setPositionModal(null)}
+                      className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        positionModal.submitting ||
+                        (positionModal.applyWholeMonth ? attendedCells.length === 0 : !hasAttendanceOnDate)
+                      }
+                      onClick={handleSubmitPositionOverride}
+                      className="min-h-[40px] px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-xs font-bold text-white cursor-pointer disabled:opacity-40"
+                    >
+                      {positionModal.submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

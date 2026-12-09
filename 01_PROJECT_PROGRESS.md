@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.2` (Konfigurasi Dinamis Form Feishu `Settings!A13:B15` — Siap Deploy GAS & Vercel) |
+| **Versi Saat Ini** | `v2.12.3` (Inline Override Posisi di Tabel Analisa Kehadiran — Siap Deploy GAS & Vercel) |
 | **Terakhir Diperbarui** | 9 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 105/105) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 108/108) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,12 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.3] — 9 Desember 2026
+- **FEATURE & UX — Perubahan Posisi Penugasan Inline dari Tabel Analisa Kehadiran (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
+  - **Backend `updateAbsensiMatriks(..., field: "posisi")`:** Memvalidasi posisi terhadap `DataPosisi`, menolak perubahan pada tanggal yang belum memiliki absensi hadir, menyinkronkan Kolom `C` `Data_Absensi` dan Kolom `H–L` `SnapshotAbsensi` (`sumberJadwal: "MATRIKS_POSISI_OVERRIDE"`), menghitung ulang keterlambatan, total jam, serta status pulang sesuai jam posisi baru (menghormati toggle jam kerja posisi), dan mencatat jejak audit `MATRIKS_POSISI_OVERRIDE` (`"Owner mengubah posisi dari X ke Y"`). `resolveMatrixCellAssignment` kini memprioritaskan `MATRIKS_POSISI_OVERRIDE` agar pengembalian ke posisi permanen (`NORMAL`) tidak tertimpa `JadwalHarian`.
+  - **Trigger & Modal UI `TabelAnalisaKehadiran`:** Kolom sticky `Posisi` kini dapat diklik dengan ikon edit (`Pencil`) dan penanda ringkas jumlah hari override (`Xh override`), membuka modal **"Ubah Penugasan Posisi"** (pemilihan posisi baru, pemilih tanggal dengan default tanggal yang terakhir disorot, dan opsi *"Terapkan ke seluruh bulan ini"* untuk memperbarui seluruh tanggal yang sudah absen secara berurutan).
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 108/108 skenario lolos (105 uji sebelumnya + 3 uji override posisi matriks `MX-11`..`MX-13`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.2] — 9 Desember 2026
 - **FEATURE & CONFIG — Konfigurasi Dinamis Form Feishu di Settings Owner (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/App.tsx`):**

@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-09-v2.12.2-feishu-settings";
+const BACKEND_VERSION = "2026-12-09-v2.12.3-matrix-position-override";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -8155,8 +8155,9 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
     if (snap.outlet) outletTugas = snap.outlet;
   }
 
-  // 2. Fallback ke JadwalHarian aktif jika SnapshotAbsensi kosong atau NORMAL
-  if (!jenisPenugasan || jenisPenugasan === "NORMAL") {
+  // 2. Fallback ke JadwalHarian aktif jika SnapshotAbsensi kosong atau NORMAL (kecuali override eksplisit via Tabel Analisa)
+  const hasExplicitMatrixOverride = !!(snap && snap.sumberJadwal === "MATRIKS_POSISI_OVERRIDE");
+  if ((!jenisPenugasan || jenisPenugasan === "NORMAL") && !hasExplicitMatrixOverride) {
     const jadwals = (lookup.jadwalByDateAndName && lookup.jadwalByDateAndName[dateNameKey]) || [];
     if (jadwals.length > 0) {
       const jMatch = jadwals.find(function(j) { return !normOut || normalizeOutletKey(j.outlet) === normOut; }) || jadwals[0];
@@ -8557,8 +8558,8 @@ function updateAbsensiMatriks(data, ownerToken) {
     }
 
     const field = data && data.field ? String(data.field).trim().toLowerCase() : "";
-    if (["masuk", "pulang", "status"].indexOf(field) === -1) {
-      return { status: "error", message: "Field perubahan harus salah satu dari masuk, pulang, atau status.", backendVersion: BACKEND_VERSION };
+    if (["masuk", "pulang", "status", "posisi"].indexOf(field) === -1) {
+      return { status: "error", message: "Field perubahan harus salah satu dari masuk, pulang, status, atau posisi.", backendVersion: BACKEND_VERSION };
     }
 
     const ctx = buildAssignmentContext(ss, targetDmy);
@@ -8810,6 +8811,130 @@ function updateAbsensiMatriks(data, ownerToken) {
           ]);
         }
       }
+    } else if (field === "posisi") {
+      const rawPosInput = String(data.value !== undefined ? data.value : "").trim();
+      if (!rawPosInput) {
+        return { status: "error", message: "Nama posisi baru wajib dipilih.", backendVersion: BACKEND_VERSION };
+      }
+
+      const validPositionsList = [];
+      const sheetPosisi = ss.getSheetByName("DataPosisi");
+      if (sheetPosisi) {
+        const pVals = sheetPosisi.getDataRange().getValues();
+        for (let pi = 1; pi < pVals.length; pi++) {
+          const pn = String(pVals[pi][0] || "").trim();
+          if (pn) validPositionsList.push(pn);
+        }
+      }
+      if (validPositionsList.length === 0) {
+        ["Admin", "Admin (Training)", "Pickup", "Magang"].forEach(function(dp) { validPositionsList.push(dp); });
+      }
+      const canonicalPosisi = validPositionsList.find(function(pn) {
+        return normalizeTextKey(pn) === normalizeTextKey(rawPosInput);
+      });
+      if (!canonicalPosisi) {
+        return {
+          status: "error",
+          message: "Posisi '" + rawPosInput + "' tidak terdaftar di DataPosisi.",
+          backendVersion: BACKEND_VERSION
+        };
+      }
+
+      if (!activePresRow || !activePresRow.jamDatang || activePresRow.jamDatang === "-") {
+        return {
+          status: "error",
+          message: "Pegawai belum memiliki absensi hadir pada tanggal " + targetDmy + ". Perubahan posisi hanya dapat dilakukan pada tanggal yang sudah absen.",
+          backendVersion: BACKEND_VERSION
+        };
+      }
+
+      const newJamMasukTarget = getJamMasukPosisi(canonicalPosisi);
+      const newJamPulangTarget = getJamPulangPosisi(canonicalPosisi);
+      const toleransiTelat = getToleransiTelat();
+      const hoursEnabled = isPosisiHoursEnabled(canonicalPosisi, ss);
+
+      const permPosisi = (eff.posisiPermanen && eff.posisiPermanen !== "-") ? eff.posisiPermanen : activePresRow.posisi;
+      const isPosBackup = normalizeTextKey(canonicalPosisi) !== normalizeTextKey(permPosisi);
+      const isOutDifferent = eff.outletEfektif && eff.outletEfektif !== "-" &&
+        normalizeOutletKey(activePresRow.outlet) !== normalizeOutletKey(eff.outletEfektif);
+      const newJenisPenugasan = isPosBackup ? "BACKUP" : (isOutDifferent ? "ROTASI" : "NORMAL");
+
+      // 1. Update atau buat baris SnapshotAbsensi agar validasi PULANG & penanda BKP tetap sinkron
+      const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
+      const allSnaps = readAllSnapshotRows(ss);
+      const normNama = normalizeTextKey(emp.nama);
+      const normOut = activePresRow.outlet && activePresRow.outlet !== "-" ? normalizeOutletKey(activePresRow.outlet) : "";
+      let matchedSnaps = allSnaps.filter(function(s) {
+        return s.tanggal === targetDmy &&
+          normalizeTextKey(s.nama) === normNama &&
+          (!normOut || normalizeOutletKey(s.outlet) === normOut) &&
+          s.waktuDatang === activePresRow.jamDatang;
+      });
+      if (matchedSnaps.length === 0) {
+        matchedSnaps = allSnaps.filter(function(s) {
+          return s.tanggal === targetDmy &&
+            normalizeTextKey(s.nama) === normNama &&
+            (!normOut || normalizeOutletKey(s.outlet) === normOut);
+        });
+      }
+      if (matchedSnaps.length > 0) {
+        matchedSnaps.forEach(function(sn) {
+          snapshotSheet.getRange(sn.rowIndex, 8).setValue(canonicalPosisi);
+          snapshotSheet.getRange(sn.rowIndex, 9).setValue(newJamMasukTarget);
+          snapshotSheet.getRange(sn.rowIndex, 10).setValue(newJamPulangTarget);
+          snapshotSheet.getRange(sn.rowIndex, 11).setValue(newJenisPenugasan);
+          snapshotSheet.getRange(sn.rowIndex, 12).setValue("MATRIKS_POSISI_OVERRIDE");
+        });
+      } else {
+        const snapKey = targetDmy + "|" + normNama + "|" + normalizeOutletKey(rowOutlet) + "|" + activePresRow.jamDatang;
+        prependDataRow(snapshotSheet, [
+          snapKey, targetDmy, emp.idPegawai || "", emp.nama, eff.idJadwal || "", rowOutlet,
+          permPosisi, canonicalPosisi, newJamMasukTarget, newJamPulangTarget,
+          newJenisPenugasan, "MATRIKS_POSISI_OVERRIDE", activePresRow.jamDatang
+        ]);
+      }
+
+      // 2. Hitung ulang keterlambatan & status pulang berdasarkan aturan posisi baru
+      const recalc = recalculateAttendanceStatus(
+        activePresRow.jamDatang,
+        activePresRow.jamPulang,
+        newJamMasukTarget,
+        newJamPulangTarget,
+        toleransiTelat
+      );
+      const finalStatusMasuk = hoursEnabled ? recalc.statusMasuk : "TEPAT WAKTU";
+      let finalStatusPulang = recalc.statusPulang;
+      if (!hoursEnabled && activePresRow.jamPulang && activePresRow.jamPulang !== "-") {
+        const lemburHrs = recalc.totalMenit >= (13 * 60) ? (Math.floor(recalc.totalMenit / 60) - 12) : 0;
+        finalStatusPulang = lemburHrs > 0 ? ("LEMBUR (" + lemburHrs + "j)") : "NORMAL";
+      }
+
+      const oldData = {
+        tanggal: targetDmy, nama: emp.nama, posisi: activePresRow.posisi, outlet: rowOutlet,
+        jamDatang: activePresRow.jamDatang, jamPulang: activePresRow.jamPulang, totalJam: activePresRow.totalJam,
+        statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+        keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+        previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+        previousOriginalSnapshot: activePresRow.originalSnapshot
+      };
+      const newData = {
+        posisi: canonicalPosisi,
+        jamDatang: activePresRow.jamDatang,
+        jamPulang: activePresRow.jamPulang,
+        totalJam: recalc.totalJam,
+        statusMasuk: finalStatusMasuk,
+        statusPulang: finalStatusPulang,
+        jamMasukTarget: newJamMasukTarget,
+        jamPulangTarget: newJamPulangTarget
+      };
+
+      sheetAbs.getRange(activePresRow.rowIndex, 3).setValue(canonicalPosisi);
+      sheetAbs.getRange(activePresRow.rowIndex, 7).setValue(recalc.totalJam);
+      sheetAbs.getRange(activePresRow.rowIndex, 8).setValue(finalStatusMasuk);
+      sheetAbs.getRange(activePresRow.rowIndex, 9).setValue(finalStatusPulang);
+
+      const posAuditNote = customAlasan || ("Owner mengubah posisi dari " + activePresRow.posisi + " ke " + canonicalPosisi);
+      logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, newData, auth.ownerName, "MATRIKS_POSISI_OVERRIDE", posAuditNote);
     }
 
     const tglParts = targetDmy.split("/");
@@ -8824,11 +8949,15 @@ function updateAbsensiMatriks(data, ownerToken) {
     }) || null;
     const updatedCell = (updatedEmpRow && updatedEmpRow.cells && updatedEmpRow.cells[dNum - 1]) ? updatedEmpRow.cells[dNum - 1] : null;
 
+    const auditSummary = field === "posisi"
+      ? ("Owner mengubah posisi dari " + (activePresRow ? activePresRow.posisi : "-") + " ke " + String(data.value || "-"))
+      : "";
     logAudit("updateAbsensiMatriks", auth.ownerName || "Owner", "", "", "SUCCESS", {
       nama: emp.nama,
       tanggal: targetDmy,
       field: field,
-      value: String(data.value !== undefined ? data.value : "-")
+      value: String(data.value !== undefined ? data.value : "-"),
+      detail: auditSummary
     });
 
     return {

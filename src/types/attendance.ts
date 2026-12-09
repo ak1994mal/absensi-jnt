@@ -350,7 +350,7 @@ export interface UpdateAbsensiMatriksPayload {
   idPegawai?: string;
   nama: string;
   tanggal: string;
-  field: 'masuk' | 'pulang' | 'status';
+  field: 'masuk' | 'pulang' | 'status' | 'posisi';
   value: string;
   alasan?: string;
   confirmRecalculate?: boolean;
