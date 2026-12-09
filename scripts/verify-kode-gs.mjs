@@ -2330,7 +2330,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.match(unattendedRes.message, /belum memiliki absensi|sudah absen/i);
   assert.equal(absSheet.rows.length, rowsBeforeReject, 'Unattended date rejection must not insert fake rows');
 
-  // MX-12: Single-Day Position Override (Magang -> Admin) + Recalculation + Snapshot & Audit Sync
+  // MX-12: Single-Day Position Override (Magang -> Admin) preserves actual times & status while syncing BKP & Snapshot
   const overrideRes = posEnv.ctx.updateAbsensiMatriks({
     idPegawai: 'EMP501', nama: "Farasatul Mu'izzah", tanggal: '10/11/2026', field: 'posisi', value: 'Admin'
   }, posOwnTok2);
@@ -2339,8 +2339,11 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const activeAbsRow = absSheet.rows.find((r, idx) => idx > 0 && r[1] === "Farasatul Mu'izzah" && r[7] !== 'DIBATALKAN');
   assert.ok(activeAbsRow);
   assert.equal(activeAbsRow[2], 'Admin');
-  assert.equal(activeAbsRow[7], 'TELAT');
-  assert.equal(activeAbsRow[8], 'PULANG CEPAT');
+  assert.equal(activeAbsRow[4], '08:30');
+  assert.equal(activeAbsRow[5], '19:00');
+  assert.equal(activeAbsRow[6], '10j 30m');
+  assert.equal(activeAbsRow[7], 'TEPAT WAKTU');
+  assert.equal(activeAbsRow[8], 'NORMAL');
   assert.equal(activeAbsRow[15], 'Owner');
   const origSnap = JSON.parse(String(activeAbsRow[17] || '{}'));
   assert.equal(origSnap.before && origSnap.before.posisi, 'Magang');
@@ -2350,17 +2353,17 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const updatedSnap = snaps.find((s) => s.tanggal === '10/11/2026' && s.nama === "Farasatul Mu'izzah");
   assert.ok(updatedSnap);
   assert.equal(updatedSnap.posisiPenugasan, 'Admin');
-  assert.equal(updatedSnap.jamMasukEfektif, '08:00');
-  assert.equal(updatedSnap.jamPulangEfektif, '20:00');
+  assert.equal(updatedSnap.jamMasukEfektif, '09:00');
+  assert.equal(updatedSnap.jamPulangEfektif, '17:00');
   assert.equal(updatedSnap.jenisPenugasan, 'BACKUP');
   assert.equal(updatedSnap.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
 
   const cell10 = overrideRes.data.employeeRow.cells[9];
-  assert.equal(cell10.statusKode, 'T');
-  assert.equal(cell10.menitTelat, 30);
+  assert.equal(cell10.statusKode, 'H');
+  assert.equal(cell10.menitTelat, 0);
   assert.equal(cell10.backupKode, 'BKP');
   assert.equal(cell10.posisiTugas, 'Admin');
-  assert.match(cell10.statusDetail, /TELAT 30m/);
+  assert.match(cell10.statusDetail, /TEPAT WAKTU \(Lebih Awal 30m\)/);
   assert.match(cell10.statusDetail, /BACKUP Admin/);
   assert.equal(overrideRes.data.employeeRow.ringkasan.backup, 1);
 
@@ -2398,12 +2401,13 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
 }
 
 // ==================================================================================
-// KEHADIRAN PEGAWAI DAILY POSITION OVERRIDE SYNC TESTS (KH-1 .. KH-2)
+// KEHADIRAN PEGAWAI & KOREKSI ABSENSI NO-RECALC POSITION OVERRIDE TESTS (KH-1 .. KH-3)
 // ==================================================================================
 {
   const khEnv = createGasEnv('2026-12-09T08:30:00+07:00', {
     extraEmployees: [
-      ['Sinta Magang', 'EMP601', 'sinta6@jnt.test', 'p', '081200000601', '01/01/2026', '', 'AKTIF', '', '']
+      ['Sinta Magang', 'EMP601', 'sinta6@jnt.test', 'p', '081200000601', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Andi Admin', 'EMP602', 'andi6@jnt.test', 'p', '081200000602', '01/01/2026', '', 'AKTIF', '', '']
     ]
   });
   khEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
@@ -2418,67 +2422,96 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
     idPegawai: 'EMP601', nama: 'Sinta Magang', outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
     posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01'
   }, khOwnTok).status, 'success');
+  assert.equal(khEnv.ctx.savePenempatan({
+    idPegawai: 'EMP602', nama: 'Andi Admin', outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
+    posisi: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', tanggalMulai: '2026-01-01'
+  }, khOwnTok).status, 'success');
+
   const tokSinta = loginTestEmployee(khEnv, khOwnTok, 'Sinta Magang', 'EMP601', '123456', 'khpos', '081200000601');
+  const tokAndi = loginTestEmployee(khEnv, khOwnTok, 'Andi Admin', 'EMP602', '123456', 'khpos2', '081200000602');
 
-  // Sinta mistakenly chooses Admin on check-in at 08:30
-  const khInRes = khEnv.ctx.processForm({
-    nama: 'Sinta Magang', idPegawai: 'EMP601', posisi: 'Admin',
-    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: 'Salah pilih Admin', image: ''
-  }, { employeeToken: tokSinta });
-  assert.equal(khInRes.status, 'success', khInRes.message);
+  // Sinta (Magang) checks in on time at 08:30, checks out at 19:00
+  assert.equal(khEnv.ctx.processForm({
+    nama: 'Sinta Magang', idPegawai: 'EMP601', posisi: 'Magang',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: '', image: ''
+  }, { employeeToken: tokSinta }).status, 'success');
+  // Andi (Admin) checks in late at 08:30 (TELAT)
+  assert.equal(khEnv.ctx.processForm({
+    nama: 'Andi Admin', idPegawai: 'EMP602', posisi: 'Admin',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: 'Macet', image: ''
+  }, { employeeToken: tokAndi }).status, 'success');
 
-  // KH-1: Owner corrects HADIR row from Admin -> Magang via ISO date (matching KehadiranPegawaiTab)
-  const fixToMagang = khEnv.ctx.updateAbsensiMatriks({
-    idPegawai: 'EMP601', nama: 'Sinta Magang', tanggal: '2026-12-09', field: 'posisi', value: 'Magang', alasan: 'Salah pilih saat absen'
-  }, khOwnTok);
-  assert.equal(fixToMagang.status, 'success', fixToMagang.message);
-
-  // Now at 19:00 Sinta can clock out cleanly because SnapshotAbsensi jamPulangEfektif updated from 20:00 to 17:00
   khEnv.setTimeIso('2026-12-09T19:00:00+07:00');
   const khOwnTok2 = khEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
   const tokSinta2 = loginTestEmployee(khEnv, khOwnTok2, 'Sinta Magang', 'EMP601', '123456', 'khpos', '081200000601');
-  const khOutRes = khEnv.ctx.processForm({
+  assert.equal(khEnv.ctx.processForm({
     nama: 'Sinta Magang', idPegawai: 'EMP601', posisi: 'Magang',
     outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'PULANG', alasan: '', image: ''
-  }, { employeeToken: tokSinta2 });
-  assert.equal(khOutRes.status, 'success', khOutRes.message);
+  }, { employeeToken: tokSinta2 }).status, 'success');
 
-  const dailyAfterFix = khEnv.ctx.getKehadiranHarian('2026-12-09', khOwnTok2);
-  assert.equal(dailyAfterFix.status, 'success');
-  const sintaDaily1 = dailyAfterFix.data.find((r) => r.nama === 'Sinta Magang');
-  assert.ok(sintaDaily1);
-  assert.equal(sintaDaily1.statusKehadiran, 'HADIR');
-  assert.equal(sintaDaily1.posisiPenugasan, 'Magang');
-  assert.equal(sintaDaily1.jamMasukJadwal, '09:00');
-  assert.equal(sintaDaily1.jamPulangJadwal, '17:00');
-  assert.equal(sintaDaily1.statusMasuk, 'TEPAT WAKTU');
-  assert.equal(sintaDaily1.statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 30m)');
-  assert.equal(sintaDaily1.statusPulang, 'NORMAL');
-  assert.equal(sintaDaily1.jenisPenugasan, 'NORMAL');
-  assert.equal(sintaDaily1.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
-  assert.equal(dailyAfterFix.summary.telat, 0);
-
-  // KH-2: Owner overrides HADIR Magang -> Admin (BACKUP) and daily view recalculates schedule, lateness, and telat counter
+  // KH-1: Owner assigns Sinta as Admin Backup in Kehadiran Pegawai -> actual times & TEPAT WAKTU / NORMAL must stay untouched!
   const setAdminBkp = khEnv.ctx.updateAbsensiMatriks({
-    idPegawai: 'EMP601', nama: 'Sinta Magang', tanggal: '2026-12-09', field: 'posisi', value: 'Admin', alasan: 'Backup Admin hari ini'
+    idPegawai: 'EMP601', nama: 'Sinta Magang', tanggal: '2026-12-09', field: 'posisi', value: 'Admin', alasan: 'Backup Admin sakit'
   }, khOwnTok2);
   assert.equal(setAdminBkp.status, 'success', setAdminBkp.message);
 
-  const dailyAfterBkp = khEnv.ctx.getKehadiranHarian('2026-12-09', khOwnTok2);
-  const sintaDaily2 = dailyAfterBkp.data.find((r) => r.nama === 'Sinta Magang');
-  assert.ok(sintaDaily2);
-  assert.equal(sintaDaily2.posisiPenugasan, 'Admin');
-  assert.equal(sintaDaily2.jamMasukJadwal, '08:00');
-  assert.equal(sintaDaily2.jamPulangJadwal, '20:00');
-  assert.equal(sintaDaily2.statusMasuk, 'TELAT');
-  assert.equal(sintaDaily2.statusMasukDetail, 'TELAT 30m');
-  assert.equal(sintaDaily2.statusPulang, 'PULANG CEPAT');
-  assert.equal(sintaDaily2.jenisPenugasan, 'BACKUP');
-  assert.equal(sintaDaily2.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
-  assert.equal(dailyAfterBkp.summary.telat, 1);
+  const daily1 = khEnv.ctx.getKehadiranHarian('2026-12-09', khOwnTok2);
+  const sintaDaily1 = daily1.data.find((r) => r.nama === 'Sinta Magang');
+  assert.ok(sintaDaily1);
+  assert.equal(sintaDaily1.posisiPenugasan, 'Admin');
+  assert.equal(sintaDaily1.jenisPenugasan, 'BACKUP');
+  assert.equal(sintaDaily1.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
+  assert.equal(sintaDaily1.jamDatang, '08:30');
+  assert.equal(sintaDaily1.jamPulang, '19:00');
+  assert.equal(sintaDaily1.totalJam, '10j 30m');
+  assert.equal(sintaDaily1.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(sintaDaily1.statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 30m)');
+  assert.equal(sintaDaily1.statusPulang, 'NORMAL');
+  assert.equal(daily1.summary.telat, 1); // only Andi
+
+  // KH-2: Owner edits Sinta's position back to Magang in Koreksi Absensi (updateAbsensi) -> no recalc when times unchanged
+  const absByDateBefore = khEnv.ctx.getAbsensiByDate('2026-12-09', 'ALL', 'Sinta', khOwnTok2);
+  assert.equal(absByDateBefore.status, 'success');
+  const sintaAuditRow = absByDateBefore.data.find((r) => r.nama === 'Sinta Magang' && !r.isCancelled);
+  assert.ok(sintaAuditRow);
+
+  const koreksiBack = khEnv.ctx.updateAbsensi({
+    rowIndex: sintaAuditRow.rowIndex,
+    posisi: 'Magang',
+    jamDatang: '08:30',
+    jamPulang: '19:00',
+    status: 'AUTO',
+    alasanKoreksi: 'Kembalikan posisi di Koreksi Absensi'
+  }, khOwnTok2);
+  assert.equal(koreksiBack.status, 'success', koreksiBack.message);
+  assert.equal(koreksiBack.data.posisi, 'Magang');
+  assert.equal(koreksiBack.data.jamDatang, '08:30');
+  assert.equal(koreksiBack.data.jamPulang, '19:00');
+  assert.equal(koreksiBack.data.totalJam, '10j 30m');
+  assert.equal(koreksiBack.data.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(koreksiBack.data.statusPulang, 'NORMAL');
+  const kSnap = khEnv.ctx.readAllSnapshotRows(khEnv.ctx.getSpreadsheet()).find((s) => s.tanggal === '09/12/2026' && s.nama === 'Sinta Magang');
+  assert.equal(kSnap.posisiPenugasan, 'Magang');
+  assert.equal(kSnap.jenisPenugasan, 'NORMAL');
+
+  // KH-3: Changing late employee Andi's position (Admin -> Magang) in Koreksi Absensi preserves original TELAT & actual times
+  const andiAuditRow = khEnv.ctx.getAbsensiByDate('2026-12-09', 'ALL', 'Andi', khOwnTok2).data.find((r) => !r.isCancelled);
+  const andiKoreksi = khEnv.ctx.updateAbsensi({
+    rowIndex: andiAuditRow.rowIndex,
+    posisi: 'Magang',
+    jamDatang: '08:30',
+    jamPulang: '-',
+    status: 'AUTO',
+    alasanKoreksi: 'Ubah posisi tanpa hitung ulang'
+  }, khOwnTok2);
+  assert.equal(andiKoreksi.status, 'success', andiKoreksi.message);
+  assert.equal(andiKoreksi.data.posisi, 'Magang');
+  assert.equal(andiKoreksi.data.statusMasuk, 'TELAT');
+  assert.equal(andiKoreksi.data.statusMasukDetail, 'TELAT 30m');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 2 KEHADIRAN TESTS (110 TOTAL) PASSED SUCCESSFULLY');
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI TESTS (111 TOTAL) PASSED SUCCESSFULLY');
+
 
 
 

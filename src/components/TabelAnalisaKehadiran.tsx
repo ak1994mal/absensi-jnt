@@ -1625,7 +1625,7 @@ export default function TabelAnalisaKehadiran({
                         }`}
                       >
                         {hasAttendanceOnDate
-                          ? `Absen masuk ${matchedCell?.jamMasuk} (${matchedCell?.posisiTugas || positionModal.emp.posisi}) — siap diperbarui & dihitung ulang.`
+                          ? `Absen aktual ${matchedCell?.jamMasuk}–${matchedCell?.jamPulang} (${matchedCell?.posisiTugas || positionModal.emp.posisi}) — jam aktual & status tetap dipertahankan.`
                           : `Belum ada absensi hadir pada ${targetDmy || 'tanggal ini'}. Perubahan posisi hanya berlaku untuk tanggal yang sudah absen.`}
                       </p>
                     )}

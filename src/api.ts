@@ -719,6 +719,7 @@ export async function getAbsensiByDate(params: { tanggal?: string; outlet?: stri
 
 export async function updateAbsensi(data: {
   rowIndex: number;
+  posisi?: string;
   jamDatang?: string;
   jamPulang?: string;
   status?: string;

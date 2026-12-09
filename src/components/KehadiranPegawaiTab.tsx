@@ -1061,7 +1061,7 @@ export default function KehadiranPegawaiTab({
                 >
                   {selectablePositions.map((pos) => (
                     <option key={pos.name} value={pos.name}>
-                      {pos.name} ({pos.jamMasuk} – {pos.jamPulang})
+                      {pos.name}
                     </option>
                   ))}
                   {positionModalValue &&
@@ -1077,13 +1077,13 @@ export default function KehadiranPegawaiTab({
                   type="text"
                   value={positionModalReason}
                   onChange={(e) => setPositionModalReason(e.target.value)}
-                  placeholder="Contoh: Salah pilih posisi saat absen masuk"
+                  placeholder="Contoh: Backup Ica Sakit"
                   className="w-full p-2.5 border border-neutral-300 rounded-md outline-none focus:ring-2 focus:ring-[#cc0000]"
                 />
               </div>
 
-              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-md text-amber-900 leading-relaxed">
-                Status telat, jam kerja efektif, status pulang, serta penanda BACKUP/NORMAL di Data_Absensi & SnapshotAbsensi akan dihitung ulang otomatis sesuai jadwal posisi baru.
+              <div className="p-2.5 bg-neutral-50 border border-neutral-200 rounded-md text-neutral-700 leading-relaxed">
+                Hanya posisi tercatat dan penanda BACKUP/NORMAL di Data_Absensi & SnapshotAbsensi yang diperbarui. Absen aktual serta status masuk/pulang tetap dipertahankan tanpa hitung ulang.
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">

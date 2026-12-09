@@ -152,6 +152,7 @@ export default function KoreksiAbsensiTab({
 
   // Modal Edit
   const [editTarget, setEditTarget] = useState<AbsensiAuditRow | null>(null);
+  const [editPosisi, setEditPosisi] = useState('');
   const [editJamDatang, setEditJamDatang] = useState('');
   const [editJamPulang, setEditJamPulang] = useState('');
   const [editStatus, setEditStatus] = useState('AUTO');
@@ -247,6 +248,7 @@ export default function KoreksiAbsensiTab({
 
   const openEditModal = (row: AbsensiAuditRow) => {
     setEditTarget(row);
+    setEditPosisi(row.posisi || effectivePositions[0]?.name || 'Admin');
     setEditJamDatang(row.jamDatang && row.jamDatang !== '-' ? row.jamDatang : '');
     setEditJamPulang(row.jamPulang && row.jamPulang !== '-' ? row.jamPulang : '');
     setEditStatus('AUTO');
@@ -257,7 +259,33 @@ export default function KoreksiAbsensiTab({
 
   const editPreview = useMemo(() => {
     if (!editTarget) return null;
-    return computePreviewCalc(
+    const oldJdNorm = editTarget.jamDatang && editTarget.jamDatang !== '-' ? editTarget.jamDatang : '';
+    const oldJpNorm = editTarget.jamPulang && editTarget.jamPulang !== '-' ? editTarget.jamPulang : '';
+    const posisiChanged = editPosisi.trim().toLowerCase() !== (editTarget.posisi || '').trim().toLowerCase();
+    const isPositionOnlyChange =
+      posisiChanged && editJamDatang === oldJdNorm && editJamPulang === oldJpNorm && editStatus === 'AUTO';
+
+    if (isPositionOnlyChange) {
+      return {
+        totalJam: editTarget.totalJam || '-',
+        statusMasuk: editTarget.statusMasuk,
+        statusMasukDetail: getArrivalStatusDisplay({
+          statusMasuk: editTarget.statusMasuk,
+          statusMasukDetail: editTarget.statusMasukDetail,
+          jamDatang: editTarget.jamDatang,
+          jamMasukTarget:
+            editTarget.jamMasukTarget ||
+            effectivePositions.find(
+              (p) => p.name.trim().toLowerCase() === (editTarget.posisi || '').trim().toLowerCase()
+            )?.jamMasuk
+        }),
+        statusPulangLabel: editTarget.statusPulangLabel || '-',
+        invalidOrder: false,
+        posisiChanged: true
+      };
+    }
+
+    const base = computePreviewCalc(
       editJamDatang,
       editJamPulang,
       editTarget.posisi,
@@ -266,7 +294,8 @@ export default function KoreksiAbsensiTab({
       editStatus,
       editTarget.statusMasuk
     );
-  }, [editTarget, editJamDatang, editJamPulang, editStatus, effectivePositions, toleransiTelat]);
+    return { ...base, posisiChanged };
+  }, [editTarget, editPosisi, editJamDatang, editJamPulang, editStatus, effectivePositions, toleransiTelat]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -285,6 +314,7 @@ export default function KoreksiAbsensiTab({
     try {
       const res = await updateAbsensi({
         rowIndex: editTarget.rowIndex,
+        posisi: editPosisi,
         jamDatang: editJamDatang || '-',
         jamPulang: editJamPulang || '-',
         status: editStatus,
@@ -809,6 +839,28 @@ export default function KoreksiAbsensiTab({
             </div>
 
             <form onSubmit={handleSaveEdit} className="p-5 overflow-y-auto space-y-4">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Posisi</label>
+                <select
+                  value={editPosisi}
+                  onChange={(e) => setEditPosisi(e.target.value)}
+                  className="w-full p-2.5 border border-neutral-300 rounded-md bg-white outline-none focus:ring-2 focus:ring-[#cc0000]"
+                >
+                  {effectivePositions.map((pos) => (
+                    <option key={pos.name} value={pos.name}>
+                      {pos.name}
+                    </option>
+                  ))}
+                  {editPosisi &&
+                    !effectivePositions.some((p) => p.name.toLowerCase() === editPosisi.toLowerCase()) && (
+                      <option value={editPosisi}>{editPosisi}</option>
+                    )}
+                </select>
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Mengubah posisi saja akan tetap mempertahankan absen aktual & status masuk/pulang tanpa hitung ulang.
+                </p>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-neutral-700 mb-1">Jam Datang</label>
@@ -848,7 +900,7 @@ export default function KoreksiAbsensiTab({
                   onChange={(e) => setEditStatus(e.target.value)}
                   className="w-full p-2.5 border border-neutral-300 rounded-md bg-white"
                 >
-                  <option value="AUTO">Otomatis (hitung ulang berdasarkan jam masuk)</option>
+                  <option value="AUTO">Otomatis (pertahankan jika hanya ubah posisi)</option>
                   <option value="TEPAT WAKTU">TEPAT WAKTU</option>
                   <option value="TELAT">TELAT</option>
                   <option value="IZIN">IZIN</option>
@@ -905,6 +957,7 @@ export default function KoreksiAbsensiTab({
                       <span className="font-sans text-[10px] font-semibold text-neutral-500 block mb-1">
                         DATA LAMA
                       </span>
+                      <div>Posisi: {editTarget.posisi}</div>
                       <div>
                         Masuk: {editTarget.jamDatang} (
                         {getArrivalStatusDisplay({
@@ -926,6 +979,7 @@ export default function KoreksiAbsensiTab({
                       <span className="font-sans text-[10px] font-semibold text-emerald-800 flex items-center gap-1 mb-1">
                         <ArrowRight className="w-3 h-3" /> DATA BARU
                       </span>
+                      <div>Posisi: {editPosisi}</div>
                       <div>Masuk: {editJamDatang || '-'} ({editPreview.statusMasukDetail})</div>
                       <div>Pulang: {editJamPulang || '-'} ({editPreview.statusPulangLabel})</div>
                       <div>Durasi: {editPreview.totalJam}</div>

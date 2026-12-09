@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.4` (Ubah Posisi Absensi dari Menu Kehadiran Pegawai — Siap Deploy GAS & Vercel) |
+| **Versi Saat Ini** | `v2.12.5` (Ubah Posisi Tanpa Hitung Ulang Absen Aktual — Kehadiran Pegawai, Tabel Analisa & Koreksi Absensi) |
 | **Terakhir Diperbarui** | 9 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 110/110) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 111/111) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.5] — 9 Desember 2026
+- **FIX & FEATURE — Pertahankan Absen Aktual Saat Mengubah Posisi di Semua Menu (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/components/KehadiranPegawaiTab.tsx`, `src/components/TabelAnalisaKehadiran.tsx`, `src/components/KoreksiAbsensiTab.tsx`):**
+  - **Tanpa Hitung Ulang (`syncPositionOverrideSnapshot`, `updateAbsensiMatriks`, `updateAbsensi`):** Mengubah posisi penugasan kini hanya memperbarui Kolom `C` (`Posisi`), penanda `BACKUP`/`ROTASI`/`NORMAL` (`BKP`), dan `SnapshotAbsensi` (`sumberJadwal: "MATRIKS_POSISI_OVERRIDE"`) tanpa mengubah `Jam Datang`, `Jam Pulang`, `Total Jam`, `Status Masuk`, `Status Pulang`, maupun target jadwal kedatangan asli di snapshot.
+  - **Penambahan Ubah Posisi di Koreksi Absensi (`KoreksiAbsensiTab.tsx` & `updateAbsensi`):** Modal Edit kini dilengkapi dropdown `Posisi` yang tetap mempertahankan jam aktual, total durasi, dan status asli baik di *live preview* maupun saat disimpan jika Owner tidak mengubah jam/status secara manual.
+  - **Sinkronisasi Teks Informasi Modal:** Memperbarui pesan informasi di modal **Kehadiran Pegawai** dan **Tabel Analisa Kehadiran** agar sesuai dengan perilaku tanpa hitung ulang.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 111/111 skenario lolos (`MX-12..13`, `KH-1..3` mencakup seluruh 3 menu) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.4] — 9 Desember 2026
 - **FEATURE & UX — Ubah Posisi Absensi (`HADIR`) dari Menu Kehadiran Pegawai (`Kode.gs`, `src/kodeGsSource.ts`, `src/components/KehadiranPegawaiTab.tsx`):**
