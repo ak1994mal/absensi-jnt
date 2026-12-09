@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-05-v2.12.1-matrix-backup-indicator";
+const BACKEND_VERSION = "2026-12-09-v2.12.2-feishu-settings";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -6441,8 +6441,8 @@ function getSettings() {
     return { status: "error", message: "Sheet Settings tidak ditemukan" };
   }
   
-  // Baca seluruh sel B1:B10 dalam SATU operasi getValues agar cepat (menghemat network roundtrips)
-  const settingsValues = sheet.getRange(1, 1, 10, 2).getValues();
+  // Baca seluruh sel A1:B15 dalam SATU operasi getValues agar cepat (menghemat network roundtrips)
+  const settingsValues = sheet.getRange(1, 1, 15, 2).getValues();
   
   // Favicon dari B2 (baris 2, kolom 2 -> index [1][1])
   const faviconUrl = settingsValues[1] ? settingsValues[1][1] : "";
@@ -6469,6 +6469,34 @@ function getSettings() {
   const gasUrlVal = settingsValues[8] ? settingsValues[8][1] : "";
   const gasUrl = gasUrlVal ? String(gasUrlVal).trim() : "";
   const faceRecognitionThreshold = getConfiguredFaceThreshold(ss);
+
+  // feishuEnabled dari B13 (baris 13, index 12 -> default true jika belum diatur)
+  const feishuEnabledVal = settingsValues[12] ? settingsValues[12][1] : "";
+  const feishuEnabled = feishuEnabledVal === "" ? true : (feishuEnabledVal === true || feishuEnabledVal === "TRUE" || feishuEnabledVal === "true");
+
+  // feishuPositions dari B14 (baris 14, index 13 -> default ["Admin"] jika sel kosong, pertahankan [] jika sudah pernah disimpan kosong)
+  let feishuPositions = ["Admin"];
+  const rawFeishuPos = settingsValues[13] ? settingsValues[13][1] : "";
+  if (rawFeishuPos !== "" && rawFeishuPos !== null && rawFeishuPos !== undefined) {
+    try {
+      const parsedPos = typeof rawFeishuPos === "string" ? JSON.parse(rawFeishuPos) : rawFeishuPos;
+      if (Array.isArray(parsedPos)) {
+        feishuPositions = parsedPos.map(function(p) { return String(p || "").trim(); }).filter(Boolean);
+      }
+    } catch (e) {}
+  }
+
+  // feishuOutlets dari B15 (baris 15, index 14 -> default ["Pasir Jaha", "Jayanti"] jika sel kosong, pertahankan [] jika sudah pernah disimpan kosong)
+  let feishuOutlets = ["Pasir Jaha", "Jayanti"];
+  const rawFeishuOut = settingsValues[14] ? settingsValues[14][1] : "";
+  if (rawFeishuOut !== "" && rawFeishuOut !== null && rawFeishuOut !== undefined) {
+    try {
+      const parsedOut = typeof rawFeishuOut === "string" ? JSON.parse(rawFeishuOut) : rawFeishuOut;
+      if (Array.isArray(parsedOut)) {
+        feishuOutlets = parsedOut.map(function(o) { return String(o || "").trim(); }).filter(Boolean);
+      }
+    } catch (e) {}
+  }
 
   // Mengambil data posisi
   let positions = [];
@@ -6502,7 +6530,25 @@ function getSettings() {
   // Mengambil data outlet langsung dari sheet DataOutlet
   const outlets = getOutlets();
 
-  return { status: "success", data: { favicon: faviconUrl, requireLocation: requireLocation, enableWorkHours: enableWorkHours, outlets: outlets, positions: positions, toleransiTelat: toleransiTelat, toleransi_telat: toleransiTelat, gasUrl: gasUrl, faceRecognitionThreshold: faceRecognitionThreshold, face_recognition_threshold: faceRecognitionThreshold } };
+  return {
+    status: "success",
+    data: {
+      favicon: faviconUrl,
+      requireLocation: requireLocation,
+      enableWorkHours: enableWorkHours,
+      outlets: outlets,
+      positions: positions,
+      toleransiTelat: toleransiTelat,
+      toleransi_telat: toleransiTelat,
+      gasUrl: gasUrl,
+      faceRecognitionThreshold: faceRecognitionThreshold,
+      face_recognition_threshold: faceRecognitionThreshold,
+      feishuEnabled: feishuEnabled,
+      feishuPositions: feishuPositions,
+      feishuOutlets: feishuOutlets
+    },
+    backendVersion: BACKEND_VERSION
+  };
 }
 
 /**
@@ -6573,6 +6619,23 @@ function saveSettings(data, ownerToken) {
     const clamped = isFinite(fVal) ? Math.min(0.85, Math.max(0.3, Number(fVal.toFixed(2)))) : 0.6;
     sheet.getRange("A11").setValue("face_recognition_threshold");
     sheet.getRange("B11").setValue(clamped);
+  }
+
+  // Baris 12 (A12:B12) dicadangkan untuk webauthn_allowed_origins — jangan ditimpa.
+  // Set konfigurasi Feishu dinamis ke A13:B15
+  if (data.feishuEnabled !== undefined) {
+    sheet.getRange("A13").setValue("feishu_enabled");
+    sheet.getRange("B13").setValue(data.feishuEnabled ? "TRUE" : "FALSE");
+  }
+  if (data.feishuPositions && Array.isArray(data.feishuPositions)) {
+    const cleanFeishuPos = data.feishuPositions.map(function(p) { return String(p || "").trim(); }).filter(Boolean);
+    sheet.getRange("A14").setValue("feishu_positions");
+    sheet.getRange("B14").setValue(JSON.stringify(cleanFeishuPos));
+  }
+  if (data.feishuOutlets && Array.isArray(data.feishuOutlets)) {
+    const cleanFeishuOut = data.feishuOutlets.map(function(o) { return String(o || "").trim(); }).filter(Boolean);
+    sheet.getRange("A15").setValue("feishu_outlets");
+    sheet.getRange("B15").setValue(JSON.stringify(cleanFeishuOut));
   }
 
   // Update positions if provided

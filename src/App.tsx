@@ -529,7 +529,10 @@ export default function App() {
         if (parsed && typeof parsed === "object") {
           return {
             ...parsed,
-            outlets: Array.isArray(parsed.outlets) ? parsed.outlets : []
+            outlets: Array.isArray(parsed.outlets) ? parsed.outlets : [],
+            feishuEnabled: parsed.feishuEnabled !== false,
+            feishuPositions: Array.isArray(parsed.feishuPositions) ? parsed.feishuPositions : ["Admin"],
+            feishuOutlets: Array.isArray(parsed.feishuOutlets) ? parsed.feishuOutlets : ["Pasir Jaha", "Jayanti"]
           };
         }
       }
@@ -537,7 +540,10 @@ export default function App() {
     return {
       requireLocation: true,
       positions: DEFAULT_POSITIONS,
-      outlets: []
+      outlets: [],
+      feishuEnabled: true,
+      feishuPositions: ["Admin"],
+      feishuOutlets: ["Pasir Jaha", "Jayanti"]
     };
   });
   const [loadingSettings, setLoadingSettings] = useState(false);
@@ -558,6 +564,14 @@ export default function App() {
   const [biometricModalOpen, setBiometricModalOpen] = useState(false);
   const [biometricModalTab, setBiometricModalTab] = useState<'device' | 'face'>('device');
   const [dismissedBiometricPrompt, setDismissedBiometricPrompt] = useState(false);
+  const [feishuConfigModalOpen, setFeishuConfigModalOpen] = useState(false);
+  const [feishuEnabledLocal, setFeishuEnabledLocal] = useState<boolean>(() => settingsData?.feishuEnabled !== false);
+  const [feishuPositionsLocal, setFeishuPositionsLocal] = useState<string[]>(() =>
+    Array.isArray(settingsData?.feishuPositions) ? settingsData.feishuPositions : ["Admin"]
+  );
+  const [feishuOutletsLocal, setFeishuOutletsLocal] = useState<string[]>(() =>
+    Array.isArray(settingsData?.feishuOutlets) ? settingsData.feishuOutlets : ["Pasir Jaha", "Jayanti"]
+  );
 
   useEffect(() => {
     if (settingsData?.toleransiTelat !== undefined) {
@@ -929,6 +943,9 @@ export default function App() {
         const parsedFace = parseFloat(rawFace);
         d.faceRecognitionThreshold = Number.isFinite(parsedFace) ? Math.min(0.85, Math.max(0.3, Number(parsedFace.toFixed(2)))) : 0.6;
         d.face_recognition_threshold = d.faceRecognitionThreshold;
+        d.feishuEnabled = d.feishuEnabled !== false && d.feishuEnabled !== 'FALSE' && d.feishuEnabled !== 'false';
+        d.feishuPositions = Array.isArray(d.feishuPositions) ? d.feishuPositions : ["Admin"];
+        d.feishuOutlets = Array.isArray(d.feishuOutlets) ? d.feishuOutlets : ["Pasir Jaha", "Jayanti"];
         setSettingsData(d);
         try {
           localStorage.setItem("settingsData_offline", JSON.stringify(d));
@@ -2133,20 +2150,67 @@ export default function App() {
   };
 
 
-  // Logika tampilan Iframe form Feishu
+  // Logika tampilan Iframe form Feishu berbasis konfigurasi Settings Owner
   const showFeishu = () => {
-    if (posisi !== "Admin") return false;
+    if (settingsData?.feishuEnabled === false) return false;
 
-    const isAdminPasirJaha = outlet.toUpperCase().includes("PASIR JAHA") || outlet === "YZ_ MDP PASIR JAHA BALARAJA";
-    const isAdminJayanti = outlet.toUpperCase().includes("JAYANTI") || outlet === "YZ_ MDP JAYANTI CIKANDE";
-    
-    if (keterangan !== "IZIN" && (isAdminPasirJaha || isAdminJayanti)) {
-      if (keterangan === "PULANG") {
-        return new Date().getHours() >= 20;
-      }
-      return true; // Untuk DATANG langsung show
+    const enabledPositions = Array.isArray(settingsData?.feishuPositions)
+      ? settingsData.feishuPositions.map((p: string) => String(p || "").toLowerCase().trim()).filter(Boolean)
+      : ["admin"];
+    if (enabledPositions.length === 0) return false;
+
+    const enabledOutlets = Array.isArray(settingsData?.feishuOutlets)
+      ? settingsData.feishuOutlets.map((o: string) => normalizeOutletName(o)).filter(Boolean)
+      : ["pasirjaha", "jayanti"];
+    if (enabledOutlets.length === 0) return false;
+
+    const currentPosisiNorm = (posisi || "").toLowerCase().trim();
+    const isPositionEnabled =
+      enabledPositions.includes(currentPosisiNorm) ||
+      enabledPositions.includes("semua") ||
+      enabledPositions.includes("all");
+    if (!isPositionEnabled) return false;
+
+    const currentOutletNorm = normalizeOutletName(outlet);
+    if (!currentOutletNorm) return false;
+    const isOutletEnabled = enabledOutlets.some(
+      (o: string) => currentOutletNorm.includes(o) || o.includes(currentOutletNorm)
+    );
+    if (!isOutletEnabled) return false;
+
+    if (keterangan === "IZIN") return false;
+    if (keterangan === "PULANG") {
+      return getJakartaMinutes() >= 20 * 60;
     }
-    return false;
+    return true;
+  };
+
+  const openFeishuConfigModal = () => {
+    setFeishuEnabledLocal(settingsData?.feishuEnabled !== false);
+    const savedPos = Array.isArray(settingsData?.feishuPositions) ? settingsData.feishuPositions : ["Admin"];
+    const normalizedPosSet = savedPos.map((p: string) => {
+      const match = availablePositions.find((ap) => ap.name.toLowerCase().trim() === String(p || "").toLowerCase().trim());
+      return match ? match.name : String(p || "").trim();
+    }).filter(Boolean);
+    setFeishuPositionsLocal(Array.from(new Set(normalizedPosSet)));
+
+    const savedOutlets = Array.isArray(settingsData?.feishuOutlets) ? settingsData.feishuOutlets : ["Pasir Jaha", "Jayanti"];
+    const masterOutlets: any[] = settingsData?.outlets || [];
+    if (masterOutlets.length > 0 && savedOutlets.length > 0) {
+      const matchedOutlets = new Set<string>();
+      masterOutlets.forEach((mo: any) => {
+        const moNorm = normalizeOutletName(mo.nama);
+        const hits = savedOutlets.some((so: string) => {
+          const soNorm = normalizeOutletName(so);
+          return soNorm && moNorm && (moNorm.includes(soNorm) || soNorm.includes(moNorm));
+        });
+        if (hits && mo.nama) matchedOutlets.add(mo.nama);
+      });
+      setFeishuOutletsLocal(Array.from(matchedOutlets));
+    } else {
+      setFeishuOutletsLocal(savedOutlets);
+    }
+    setFeishuConfigModalOpen(true);
   };
 
 
@@ -4191,6 +4255,36 @@ export default function App() {
                             </div>
                           </div>
 
+                          {/* Konfigurasi Form Feishu (Settings!A13:B15) */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 mb-5 rounded-xl bg-blue-50/70 border border-blue-200">
+                            <div className="flex items-start gap-3">
+                              <div className="p-2 rounded-lg bg-blue-100 text-blue-700 border border-blue-200 shrink-0">
+                                <ClipboardList className="w-5 h-5" />
+                              </div>
+                              <div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="font-bold text-neutral-900 text-sm">Form Feishu (Absensi Pusat)</span>
+                                  <span className="text-[11px] font-mono tabular-nums text-blue-800">
+                                    Settings!A13:B15
+                                  </span>
+                                </div>
+                                <p className="text-xs text-neutral-600 mt-0.5 leading-relaxed">
+                                  Konfigurasi posisi dan outlet yang wajib mengisi form Feishu saat absen.
+                                </p>
+                                <p className="text-[11px] font-medium text-blue-900/80 mt-1 tabular-nums">
+                                  {settingsData?.feishuEnabled === false ? 'Nonaktif' : 'Aktif'} · {(settingsData?.feishuPositions || []).length} Posisi · {(settingsData?.feishuOutlets || []).length} Outlet
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={openFeishuConfigModal}
+                              className="min-h-[40px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+                            >
+                              Konfigurasi Feishu
+                            </button>
+                          </div>
+
                           {/* Form Tambah Posisi */}
                           <div className="flex items-center gap-2 mb-5">
                             <input
@@ -4679,6 +4773,231 @@ export default function App() {
                   }}
                 />
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfigurasi Form Feishu (Owner) */}
+      {feishuConfigModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setFeishuConfigModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden border border-neutral-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-blue-600 px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-base">Konfigurasi Form Feishu</h2>
+                <p className="text-[11px] text-blue-100">Atur posisi &amp; outlet yang wajib mengisi form Feishu</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeishuConfigModalOpen(false)}
+                aria-label="Tutup konfigurasi Feishu"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-5">
+              {/* Toggle Aktif/Nonaktif */}
+              <div className="flex items-center justify-between gap-3 pb-4 border-b border-neutral-200">
+                <div className="flex-1">
+                  <p className="font-bold text-neutral-900 text-sm">Aktifkan Form Feishu</p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Nonaktifkan sementara untuk semua pegawai bila sistem Feishu sedang gangguan
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={feishuEnabledLocal}
+                  aria-label="Aktifkan Form Feishu"
+                  onClick={() => setFeishuEnabledLocal(!feishuEnabledLocal)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    feishuEnabledLocal ? 'bg-blue-600' : 'bg-neutral-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      feishuEnabledLocal ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Multi-select Posisi */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-sm font-bold text-neutral-900">
+                    Posisi yang Wajib Isi Feishu <span className="text-xs font-normal text-neutral-500 tabular-nums">({feishuPositionsLocal.length})</span>
+                  </label>
+                  <div className="flex items-center gap-3 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setFeishuPositionsLocal(availablePositions.map((p) => p.name))}
+                      className="text-blue-600 hover:underline cursor-pointer"
+                    >
+                      Pilih Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeishuPositionsLocal([])}
+                      className="text-neutral-500 hover:text-neutral-800 hover:underline cursor-pointer"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-neutral-100 max-h-44 overflow-y-auto border border-neutral-200 rounded-lg bg-neutral-50/40">
+                  {availablePositions.map((pos) => {
+                    const checked = feishuPositionsLocal.includes(pos.name);
+                    return (
+                      <label
+                        key={pos.name}
+                        className="flex items-center gap-2.5 px-3 py-2.5 cursor-pointer hover:bg-blue-50/50 transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setFeishuPositionsLocal((prev) => (prev.includes(pos.name) ? prev : [...prev, pos.name]));
+                            } else {
+                              setFeishuPositionsLocal((prev) => prev.filter((p) => p !== pos.name));
+                            }
+                          }}
+                          className="h-4 w-4 rounded border-neutral-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                        />
+                        <span className="text-sm text-neutral-800 font-medium">{pos.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Multi-select Outlet */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-sm font-bold text-neutral-900">
+                    Outlet yang Wajib Isi Feishu <span className="text-xs font-normal text-neutral-500 tabular-nums">({feishuOutletsLocal.length})</span>
+                  </label>
+                  {(settingsData?.outlets || []).length > 0 && (
+                    <div className="flex items-center gap-3 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFeishuOutletsLocal((settingsData?.outlets || []).map((o: any) => o.nama).filter(Boolean))
+                        }
+                        className="text-blue-600 hover:underline cursor-pointer"
+                      >
+                        Pilih Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFeishuOutletsLocal([])}
+                        className="text-neutral-500 hover:text-neutral-800 hover:underline cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {(settingsData?.outlets || []).length === 0 ? (
+                  <p className="text-xs text-neutral-500 border border-neutral-200 rounded-lg p-3 bg-neutral-50">
+                    Daftar outlet belum tersedia. Muat data outlet terlebih dahulu di menu Manajemen Outlet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-neutral-100 max-h-48 overflow-y-auto border border-neutral-200 rounded-lg bg-neutral-50/40">
+                    {(settingsData?.outlets || []).map((out: any) => {
+                      const checked = feishuOutletsLocal.includes(out.nama);
+                      return (
+                        <label
+                          key={out.nama}
+                          className="flex items-center gap-2.5 px-3 py-2.5 cursor-pointer hover:bg-blue-50/50 transition-colors"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setFeishuOutletsLocal((prev) => (prev.includes(out.nama) ? prev : [...prev, out.nama]));
+                              } else {
+                                setFeishuOutletsLocal((prev) => prev.filter((o) => o !== out.nama));
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-neutral-300 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                          />
+                          <span className="text-sm text-neutral-800 font-medium">{out.nama}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-neutral-200 bg-neutral-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFeishuConfigModalOpen(false)}
+                className="min-h-[40px] px-4 py-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-700 font-bold text-xs rounded-lg transition cursor-pointer whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={async () => {
+                  const updatedSettings = {
+                    ...settingsData,
+                    feishuEnabled: feishuEnabledLocal,
+                    feishuPositions: feishuPositionsLocal,
+                    feishuOutlets: feishuOutletsLocal
+                  };
+                  setSettingsData(updatedSettings);
+                  try {
+                    localStorage.setItem("settingsData_offline", JSON.stringify(updatedSettings));
+                  } catch (e) {}
+                  if (!GAS_URL) {
+                    toast.success("Konfigurasi Feishu berhasil disimpan (Mode Preview).");
+                    setFeishuConfigModalOpen(false);
+                    return;
+                  }
+                  setSavingSettings(true);
+                  const loadingToastId = toast.loading("Menyimpan konfigurasi Feishu...");
+                  try {
+                    const result = await sendSaveSettings({
+                      feishuEnabled: feishuEnabledLocal,
+                      feishuPositions: feishuPositionsLocal,
+                      feishuOutlets: feishuOutletsLocal,
+                      toleransiTelat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+                      toleransi_telat: settingsData?.toleransiTelat ?? DEFAULT_TOLERANSI_TELAT,
+                      requireLocation: settingsData?.requireLocation ?? true,
+                      enableWorkHours: settingsData?.enableWorkHours ?? true,
+                      outlets: settingsData?.outlets || [],
+                      positions: availablePositions
+                    });
+                    if (result.status === "success") {
+                      toast.success("Konfigurasi Feishu berhasil disimpan ke spreadsheet.", { id: loadingToastId });
+                      setFeishuConfigModalOpen(false);
+                    } else {
+                      toast.error(`Gagal menyimpan: ${result.message}`, { id: loadingToastId });
+                    }
+                  } catch (e: any) {
+                    toast.error(`Error menyimpan konfigurasi: ${e?.message || e}`, { id: loadingToastId });
+                  } finally {
+                    setSavingSettings(false);
+                  }
+                }}
+                className="min-h-[40px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Simpan Konfigurasi
+              </button>
             </div>
           </div>
         </div>

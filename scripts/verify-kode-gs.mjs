@@ -2210,7 +2210,67 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(afterCross.data.grandTotal.backup, 3);
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 10 MATRIX TESTS (101 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// FEISHU DYNAMIC SETTINGS TESTS (FS-1 .. FS-4)
+// ==================================================================================
+{
+  const fsEnv = createGasEnv('2026-12-09T09:00:00+07:00');
+  const fsOwnTok = fsEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+
+  // Seed Settings!A12:B12 (WebAuthn custom origin) to verify saveSettings never overwrites row 12
+  const sSheet = fsEnv.sheets.get('Settings');
+  sSheet.getRange('A12').setValue('webauthn_allowed_origins');
+  sSheet.getRange('B12').setValue('https://custom.jnt.example');
+
+  // FS-1: Blank B13:B15 falls back cleanly to legacy defaults
+  const defRes = fsEnv.ctx.getSettings();
+  assert.equal(defRes.status, 'success');
+  assert.equal(defRes.data.feishuEnabled, true);
+  assert.deepEqual(Array.from(defRes.data.feishuPositions), ['Admin']);
+  assert.deepEqual(Array.from(defRes.data.feishuOutlets), ['Pasir Jaha', 'Jayanti']);
+
+  // FS-2: Save custom positions & outlets to A13:B15 without touching A12:B12
+  const saveRes = fsEnv.ctx.saveSettings({
+    feishuEnabled: true,
+    feishuPositions: ['Admin', 'Pickup'],
+    feishuOutlets: ['YZ_ MDP PASIR JAHA BALARAJA', 'Jayanti Cikande', 'Jayanti Sempur']
+  }, fsOwnTok);
+  assert.equal(saveRes.status, 'success', saveRes.message);
+  assert.equal(sSheet.getRange('A12').getValue(), 'webauthn_allowed_origins');
+  assert.equal(sSheet.getRange('B12').getValue(), 'https://custom.jnt.example');
+  assert.equal(sSheet.getRange('A13').getValue(), 'feishu_enabled');
+  assert.equal(sSheet.getRange('B13').getValue(), 'TRUE');
+  assert.equal(sSheet.getRange('A14').getValue(), 'feishu_positions');
+  assert.equal(sSheet.getRange('A15').getValue(), 'feishu_outlets');
+
+  const customRes = fsEnv.ctx.getSettings();
+  assert.equal(customRes.data.feishuEnabled, true);
+  assert.deepEqual(Array.from(customRes.data.feishuPositions), ['Admin', 'Pickup']);
+  assert.deepEqual(Array.from(customRes.data.feishuOutlets), ['YZ_ MDP PASIR JAHA BALARAJA', 'Jayanti Cikande', 'Jayanti Sempur']);
+
+  // FS-3: Explicitly cleared positions [] & disabled feishuEnabled=false stay empty/false (no silent fallback)
+  const emptySave = fsEnv.ctx.saveSettings({
+    feishuEnabled: false,
+    feishuPositions: [],
+    feishuOutlets: []
+  }, fsOwnTok);
+  assert.equal(emptySave.status, 'success');
+  const afterEmpty = fsEnv.ctx.getSettings();
+  assert.equal(afterEmpty.data.feishuEnabled, false);
+  assert.deepEqual(Array.from(afterEmpty.data.feishuPositions), []);
+  assert.deepEqual(Array.from(afterEmpty.data.feishuOutlets), []);
+
+  // FS-4: Unrelated saveSettings call without Feishu payload preserves A13:B15
+  const partialSave = fsEnv.ctx.saveSettings({ requireLocation: false }, fsOwnTok);
+  assert.equal(partialSave.status, 'success');
+  const afterPartial = fsEnv.ctx.getSettings();
+  assert.equal(afterPartial.data.requireLocation, false);
+  assert.equal(afterPartial.data.feishuEnabled, false);
+  assert.deepEqual(Array.from(afterPartial.data.feishuPositions), []);
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 10 MATRIX + 4 FEISHU TESTS (105 TOTAL) PASSED SUCCESSFULLY');
+
 
 
 

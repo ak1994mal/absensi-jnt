@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.1` (Tabel Analisa Kehadiran + Indikator Admin Backup/Rotasi `BKP`/`ROT` — Siap Deploy GAS & Vercel) |
-| **Terakhir Diperbarui** | 5 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 101/101) |
+| **Versi Saat Ini** | `v2.12.2` (Konfigurasi Dinamis Form Feishu `Settings!A13:B15` — Siap Deploy GAS & Vercel) |
+| **Terakhir Diperbarui** | 9 Desember 2026 |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 105/105) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.2] — 9 Desember 2026
+- **FEATURE & CONFIG — Konfigurasi Dinamis Form Feishu di Settings Owner (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/App.tsx`):**
+  - **Backend `Settings!A13:B15` (`getSettings`, `saveSettings`):** Menambahkan penyimpanan `feishu_enabled` (`B13`), `feishu_positions` (`B14` JSON array), dan `feishu_outlets` (`B15` JSON array) tanpa mengubah baris `A1:B12` (`webauthn_allowed_origins` tetap aman). Sel kosong memakai default bawaan (`Admin`, `Pasir Jaha`, `Jayanti`), sementara daftar kosong `[]` yang disimpan Owner dipertahankan untuk menyembunyikan form bagi semua pegawai.
+  - **Evaluasi Dinamis `showFeishu()` (`src/App.tsx`):** Membaca `feishuEnabled`, `feishuPositions` (mendukung `"semua"`/`"all"`), serta pencocokan outlet ternormalisasi terhadap `feishuOutlets`; `IZIN` dikecualikan dan `PULANG` tetap aktif mulai `20:00 WIB`.
+  - **UI Settings & Modal Konfigurasi Feishu:** Menambahkan kartu konfigurasi biru di tab Settings Owner lengkap dengan modal responsif (switch aktif/nonaktif, daftar centang posisi & outlet beserta tombol *Pilih Semua* / *Kosongkan*, serta simpan instan + cache offline).
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 105/105 skenario lolos (101 uji sebelumnya + 4 uji konfigurasi Feishu `FS-1`..`FS-4`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.1] — 5 Desember 2026
 - **FEATURE & UX — Indikator Admin Backup & Rotasi (`BKP`/`ROT`) pada Tabel Analisa Kehadiran (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
