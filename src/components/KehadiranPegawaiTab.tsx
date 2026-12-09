@@ -21,6 +21,7 @@ import {
   fetchKehadiranHarianApi,
   getArrivalStatusDisplay,
   saveKetidakhadiranApi,
+  updateAbsensiMatriks,
   updateKetidakhadiranApi
 } from '../api';
 import {
@@ -102,8 +103,22 @@ export default function KehadiranPegawaiTab({
   const [closeReason, setCloseReason] = useState('Tidak hadir tanpa keterangan');
   const [selectedAlpaNames, setSelectedAlpaNames] = useState<string[]>([]);
 
+  // Modal Ubah Posisi Absensi (khusus status HADIR)
+  const [positionModalRow, setPositionModalRow] = useState<KehadiranHarianRow | null>(null);
+  const [positionModalValue, setPositionModalValue] = useState('');
+  const [positionModalReason, setPositionModalReason] = useState('');
+
   const effectiveOutlets = apiOutlets.length > 0 ? apiOutlets : propOutlets;
   const effectivePositions = apiPositions.length > 0 ? apiPositions : propPositions;
+  const selectablePositions = useMemo(() => {
+    if (effectivePositions.length > 0) return effectivePositions;
+    return [
+      { name: 'Admin', jamMasuk: '08:00', jamPulang: '20:00' },
+      { name: 'Admin (Training)', jamMasuk: '08:00', jamPulang: '20:00' },
+      { name: 'Pickup', jamMasuk: '10:00', jamPulang: '20:00' },
+      { name: 'Magang', jamMasuk: '09:00', jamPulang: '17:00' }
+    ];
+  }, [effectivePositions]);
 
   const loadData = async (dateVal = selectedDate) => {
     setLoading(true);
@@ -305,6 +320,48 @@ export default function KehadiranPegawaiTab({
     }
   };
 
+  const openPositionModal = (row: KehadiranHarianRow) => {
+    if (row.statusKehadiran !== 'HADIR') return;
+    setPositionModalRow(row);
+    setPositionModalValue(row.posisiPenugasan || row.posisi || selectablePositions[0]?.name || '');
+    setPositionModalReason('');
+  };
+
+  const submitPositionChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!positionModalRow) return;
+    if (!positionModalValue.trim()) {
+      return toast.error('Pilih posisi baru terlebih dahulu.');
+    }
+    setSubmitting(true);
+    try {
+      const res = await updateAbsensiMatriks({
+        idPegawai: positionModalRow.idPegawai,
+        nama: positionModalRow.nama,
+        tanggal: selectedDate,
+        field: 'posisi',
+        value: positionModalValue,
+        alasan: positionModalReason.trim() || undefined
+      });
+      if (res?.authRequired) {
+        onRequireAuth();
+        toast.error(res.message || 'Sesi Owner berakhir. Silakan login ulang.');
+        return;
+      }
+      if (res?.status !== 'success') {
+        throw new Error(res?.message || 'Gagal mengubah posisi absensi.');
+      }
+      toast.success(`Posisi ${positionModalRow.nama} berhasil diubah menjadi ${positionModalValue}.`);
+      setPositionModalRow(null);
+      await loadData(selectedDate);
+      onDataChanged?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengubah posisi absensi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Main Actions */}
@@ -488,7 +545,19 @@ export default function KehadiranPegawaiTab({
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-bold text-[#cc0000]">{row.posisiPenugasan || row.posisi || '-'}</div>
+                      {row.statusKehadiran === 'HADIR' ? (
+                        <button
+                          type="button"
+                          onClick={() => openPositionModal(row)}
+                          className="group inline-flex items-center gap-1.5 text-left font-bold text-[#cc0000] hover:text-[#990000] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#cc0000]/40 rounded px-1 py-0.5 -ml-1 transition-colors cursor-pointer"
+                          title="Ubah posisi absensi"
+                        >
+                          <span>{row.posisiPenugasan || row.posisi || '-'}</span>
+                          <Pencil className="w-3 h-3 opacity-60 group-hover:opacity-100 shrink-0" />
+                        </button>
+                      ) : (
+                        <div className="font-bold text-[#cc0000]">{row.posisiPenugasan || row.posisi || '-'}</div>
+                      )}
                       {row.posisiPermanen && row.posisiPermanen !== '-' && row.posisiPermanen !== row.posisiPenugasan && (
                         <div className="text-[10px] text-neutral-500">Permanen: {row.posisiPermanen}</div>
                       )}
@@ -580,9 +649,26 @@ export default function KehadiranPegawaiTab({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-bold text-sm text-neutral-900">{row.nama}</p>
-                    <p className="text-[11px] font-bold text-[#cc0000]">
-                      {row.posisiPenugasan} {row.jenisPenugasan !== 'NORMAL' ? `(${row.jenisPenugasan})` : ''}
-                    </p>
+                    {row.statusKehadiran === 'HADIR' ? (
+                      <button
+                        type="button"
+                        onClick={() => openPositionModal(row)}
+                        className="inline-flex items-center gap-1.5 min-h-[32px] py-0.5 px-1.5 -ml-1.5 rounded text-[11px] font-bold text-[#cc0000] hover:bg-red-50 active:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#cc0000]/40 transition-colors cursor-pointer"
+                        title="Ubah posisi absensi"
+                      >
+                        <span>
+                          {row.posisiPenugasan || row.posisi || '-'} {row.jenisPenugasan !== 'NORMAL' ? `(${row.jenisPenugasan})` : ''}
+                        </span>
+                        <Pencil className="w-3 h-3 opacity-75 shrink-0" />
+                      </button>
+                    ) : (
+                      <p className="text-[11px] font-bold text-[#cc0000]">
+                        {row.posisiPenugasan} {row.jenisPenugasan !== 'NORMAL' ? `(${row.jenisPenugasan})` : ''}
+                      </p>
+                    )}
+                    {row.posisiPermanen && row.posisiPermanen !== '-' && row.posisiPermanen !== row.posisiPenugasan && (
+                      <p className="text-[10px] text-neutral-500">Permanen: {row.posisiPermanen}</p>
+                    )}
                     <p className="text-[11px] text-neutral-500">{row.outlet}</p>
                   </div>
                   <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${STATUS_BADGE_MAP[row.statusKehadiran]}`}>
@@ -921,6 +1007,103 @@ export default function KehadiranPegawaiTab({
                 {submitting ? 'Memproses...' : `Tandai ${selectedAlpaNames.length} Pegawai ALPA`}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Ubah Posisi Absensi */}
+      {positionModalRow && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !submitting && setPositionModalRow(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl w-full max-w-md p-5 space-y-4 text-xs border border-neutral-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-3">
+              <div>
+                <h3 className="font-bold text-base text-neutral-900">Ubah Posisi Absensi</h3>
+                <p className="text-neutral-500 mt-0.5">
+                  {positionModalRow.nama} · {positionModalRow.tanggal} · {positionModalRow.outlet}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !submitting && setPositionModalRow(null)}
+                className="p-1 text-neutral-500 hover:bg-neutral-100 rounded cursor-pointer"
+                aria-label="Tutup modal ubah posisi"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={submitPositionChange} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3 bg-neutral-50 border border-neutral-200 rounded-lg p-3">
+                <div>
+                  <span className="text-neutral-500 block">Posisi Tercatat</span>
+                  <strong className="text-neutral-900">{positionModalRow.posisiPenugasan || positionModalRow.posisi || '-'}</strong>
+                </div>
+                <div>
+                  <span className="text-neutral-500 block">Absen Aktual</span>
+                  <strong className="font-mono tabular-nums text-neutral-900">
+                    {positionModalRow.jamDatang} – {positionModalRow.jamPulang}
+                  </strong>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Posisi Baru</label>
+                <select
+                  value={positionModalValue}
+                  onChange={(e) => setPositionModalValue(e.target.value)}
+                  className="w-full p-2.5 border border-neutral-300 rounded-md bg-white outline-none focus:ring-2 focus:ring-[#cc0000]"
+                  required
+                >
+                  {selectablePositions.map((pos) => (
+                    <option key={pos.name} value={pos.name}>
+                      {pos.name} ({pos.jamMasuk} – {pos.jamPulang})
+                    </option>
+                  ))}
+                  {positionModalValue &&
+                    !selectablePositions.some((p) => p.name.toLowerCase() === positionModalValue.toLowerCase()) && (
+                      <option value={positionModalValue}>{positionModalValue}</option>
+                    )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Alasan Perubahan (Opsional)</label>
+                <input
+                  type="text"
+                  value={positionModalReason}
+                  onChange={(e) => setPositionModalReason(e.target.value)}
+                  placeholder="Contoh: Salah pilih posisi saat absen masuk"
+                  className="w-full p-2.5 border border-neutral-300 rounded-md outline-none focus:ring-2 focus:ring-[#cc0000]"
+                />
+              </div>
+
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-md text-amber-900 leading-relaxed">
+                Status telat, jam kerja efektif, status pulang, serta penanda BACKUP/NORMAL di Data_Absensi & SnapshotAbsensi akan dihitung ulang otomatis sesuai jadwal posisi baru.
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => setPositionModalRow(null)}
+                  disabled={submitting}
+                  className="px-4 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-md font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting || !positionModalValue}
+                  className="px-4 py-2 bg-[#cc0000] hover:bg-[#a30000] text-white rounded-md font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

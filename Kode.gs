@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-09-v2.12.3-matrix-position-override";
+const BACKEND_VERSION = "2026-12-09-v2.12.4-kehadiran-position-override";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -5577,6 +5577,17 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
     txByEmployee[key].push(rec);
   }
 
+  // Indeks SnapshotAbsensi untuk tanggal target agar koreksi posisi & jam efektif langsung tersinkron
+  const snapByEmployee = {};
+  const allSnapshots = readAllSnapshotRows(ss);
+  for (let si = 0; si < allSnapshots.length; si++) {
+    const sRow = allSnapshots[si];
+    if (sRow.tanggal !== targetDmy) continue;
+    const sKey = normalizeTextKey(sRow.nama);
+    if (!snapByEmployee[sKey]) snapByEmployee[sKey] = [];
+    snapByEmployee[sKey].push(sRow);
+  }
+
   const rows = [];
   const stats = {
     totalPegawaiAktif: ctx.employees.length,
@@ -5686,14 +5697,42 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
     }
 
     const anyLate = sortedHadirTxs.some(function(t) { return t.statusMasuk === "TELAT"; });
-    const displayOutlet = (sortedHadirTxs[0] && sortedHadirTxs[0].outlet) || eff.outletEfektif || (absenceRec && absenceRec.outlet) || "-";
-    const displayPosisiPenugasan = (sortedHadirTxs[0] && sortedHadirTxs[0].posisi) || eff.posisiPenugasan || (absenceRec && absenceRec.posisi) || "-";
-    const canonicalStatusMasuk = sortedHadirTxs[0] ? (anyLate ? "TELAT" : sortedHadirTxs[0].statusMasuk) : (statusKehadiran === "IZIN" || statusKehadiran === "SAKIT" ? statusKehadiran : "-");
-    const targetTxForArrival = sortedHadirTxs.find(function(t) { return t.statusMasuk === "TELAT"; }) || sortedHadirTxs[0] || null;
+    const primaryHadir = sortedHadirTxs[0] || null;
+    let matchedSnap = null;
+    if (primaryHadir && snapByEmployee[empKey]) {
+      const pOutNorm = normalizeOutletKey(primaryHadir.outlet);
+      matchedSnap = snapByEmployee[empKey].find(function(s) {
+        return (!pOutNorm || normalizeOutletKey(s.outlet) === pOutNorm) && s.waktuDatang === primaryHadir.jamDatang;
+      }) || snapByEmployee[empKey].find(function(s) {
+        return !pOutNorm || normalizeOutletKey(s.outlet) === pOutNorm;
+      }) || snapByEmployee[empKey][0];
+    }
+
+    const displayOutlet = (primaryHadir && primaryHadir.outlet) || eff.outletEfektif || (absenceRec && absenceRec.outlet) || "-";
+    const displayPosisiPenugasan = (primaryHadir && primaryHadir.posisi) || eff.posisiPenugasan || (absenceRec && absenceRec.posisi) || "-";
+    const posisiChangedFromEff = !!(primaryHadir && primaryHadir.posisi && normalizeTextKey(primaryHadir.posisi) !== normalizeTextKey(eff.posisiPenugasan));
+    const displayJamMasukJadwal = (matchedSnap && matchedSnap.jamMasukEfektif)
+      ? matchedSnap.jamMasukEfektif
+      : (posisiChangedFromEff ? getJamMasukPosisi(displayPosisiPenugasan) : (eff.jamMasukEfektif || "-"));
+    const displayJamPulangJadwal = (matchedSnap && matchedSnap.jamPulangEfektif)
+      ? matchedSnap.jamPulangEfektif
+      : (posisiChangedFromEff ? getJamPulangPosisi(displayPosisiPenugasan) : (eff.jamPulangEfektif || "-"));
+
+    let displayJenisPenugasan = eff.jenisPenugasan;
+    if (matchedSnap && matchedSnap.jenisPenugasan) {
+      displayJenisPenugasan = matchedSnap.jenisPenugasan;
+    } else if (primaryHadir && eff.posisiPermanen && eff.posisiPermanen !== "-" &&
+        normalizeTextKey(displayPosisiPenugasan) !== normalizeTextKey(eff.posisiPermanen)) {
+      displayJenisPenugasan = "BACKUP";
+    }
+    const displaySumberJadwal = (matchedSnap && matchedSnap.sumberJadwal) ? matchedSnap.sumberJadwal : eff.sumberJadwal;
+
+    const canonicalStatusMasuk = primaryHadir ? (anyLate ? "TELAT" : primaryHadir.statusMasuk) : (statusKehadiran === "IZIN" || statusKehadiran === "SAKIT" ? statusKehadiran : "-");
+    const targetTxForArrival = sortedHadirTxs.find(function(t) { return t.statusMasuk === "TELAT"; }) || primaryHadir || null;
     const isArrivalHoursActive = isPosisiHoursEnabled(displayPosisiPenugasan, ss);
     const arrivalInfo = computeArrivalStatusDetail(
       targetTxForArrival ? targetTxForArrival.jamDatang : "-",
-      eff.jamMasukEfektif || getJamMasukPosisi(displayPosisiPenugasan),
+      (displayJamMasukJadwal && displayJamMasukJadwal !== "-") ? displayJamMasukJadwal : getJamMasukPosisi(displayPosisiPenugasan),
       canonicalStatusMasuk,
       isArrivalHoursActive
     );
@@ -5706,9 +5745,9 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
       posisiPermanen: eff.posisiPermanen || "-",
       posisiPenugasan: displayPosisiPenugasan || "-",
       posisi: displayPosisiPenugasan || "-",
-      jamMasukJadwal: eff.jamMasukEfektif || "-",
-      jamPulangJadwal: eff.jamPulangEfektif || "-",
-      jamDatang: sortedHadirTxs[0] ? sortedHadirTxs[0].jamDatang : "-",
+      jamMasukJadwal: displayJamMasukJadwal || "-",
+      jamPulangJadwal: displayJamPulangJadwal || "-",
+      jamDatang: primaryHadir ? primaryHadir.jamDatang : "-",
       jamPulang: latestTx ? latestTx.jamPulang : "-",
       totalJam: combinedTotalJam,
       statusMasuk: canonicalStatusMasuk,
@@ -5716,8 +5755,8 @@ function computeKehadiranHarianInternal(targetDmy, ctx) {
       selisihMasukMenit: arrivalInfo.selisihMasukMenit,
       statusPulang: latestTx ? latestTx.statusPulang : "-",
       statusKehadiran: statusKehadiran,
-      jenisPenugasan: eff.jenisPenugasan,
-      sumberJadwal: eff.sumberJadwal,
+      jenisPenugasan: displayJenisPenugasan,
+      sumberJadwal: displaySumberJadwal,
       idJadwal: eff.idJadwal || "",
       lokasiDatang: sortedHadirTxs[0] ? sortedHadirTxs[0].lokasiDatang : "",
       lokasiPulang: latestTx ? latestTx.lokasiPulang : "",

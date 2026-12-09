@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.3` (Inline Override Posisi di Tabel Analisa Kehadiran — Siap Deploy GAS & Vercel) |
+| **Versi Saat Ini** | `v2.12.4` (Ubah Posisi Absensi dari Menu Kehadiran Pegawai — Siap Deploy GAS & Vercel) |
 | **Terakhir Diperbarui** | 9 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 108/108) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 110/110) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,12 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.4] — 9 Desember 2026
+- **FEATURE & UX — Ubah Posisi Absensi (`HADIR`) dari Menu Kehadiran Pegawai (`Kode.gs`, `src/kodeGsSource.ts`, `src/components/KehadiranPegawaiTab.tsx`):**
+  - **Sinkronisasi Snapshot Harian (`computeKehadiranHarianInternal`):** Pembacaan kehadiran harian kini mengambil jam jadwal efektif, `jenisPenugasan`, dan `sumberJadwal` dari `SnapshotAbsensi` untuk baris `HADIR`, sehingga perubahan posisi penugasan (`Admin` ↔ `Magang`, dsb.) langsung memperbarui jadwal masuk/pulang, status detail telat, status pulang, serta penanda `BACKUP`/`NORMAL`.
+  - **Trigger Kolom Posisi & Modal Ubah Posisi (`KehadiranPegawaiTab`):** Pada baris berstatus `HADIR`, label posisi di kolom `Posisi` (desktop & kartu mobile) kini dapat diklik dengan ikon pensil untuk membuka modal **"Ubah Posisi Absensi"** (memilih posisi terdaftar, alasan opsional, simpan via `updateAbsensiMatriks` dengan hitung ulang otomatis, serta refresh daftar harian & ringkasan).
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 110/110 skenario lolos (108 uji sebelumnya + 2 uji sinkronisasi harian `KH-1`..`KH-2`) dan sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.3] — 9 Desember 2026
 - **FEATURE & UX — Perubahan Posisi Penugasan Inline dari Tabel Analisa Kehadiran (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**

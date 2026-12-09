@@ -2397,7 +2397,89 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(revertRes.data.employeeRow.ringkasan.backup, 0);
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU TESTS (108 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// KEHADIRAN PEGAWAI DAILY POSITION OVERRIDE SYNC TESTS (KH-1 .. KH-2)
+// ==================================================================================
+{
+  const khEnv = createGasEnv('2026-12-09T08:30:00+07:00', {
+    extraEmployees: [
+      ['Sinta Magang', 'EMP601', 'sinta6@jnt.test', 'p', '081200000601', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  khEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  khEnv.sheets.get('Settings').rows[6][1] = '10';
+  khEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Magang', '09:00', '17:00', 'TRUE']
+  ];
+  const khOwnTok = khEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(khEnv.ctx.savePenempatan({
+    idPegawai: 'EMP601', nama: 'Sinta Magang', outlet: 'YZ_ MDP PASIR JAHA BALARAJA',
+    posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01'
+  }, khOwnTok).status, 'success');
+  const tokSinta = loginTestEmployee(khEnv, khOwnTok, 'Sinta Magang', 'EMP601', '123456', 'khpos', '081200000601');
+
+  // Sinta mistakenly chooses Admin on check-in at 08:30
+  const khInRes = khEnv.ctx.processForm({
+    nama: 'Sinta Magang', idPegawai: 'EMP601', posisi: 'Admin',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'DATANG', alasan: 'Salah pilih Admin', image: ''
+  }, { employeeToken: tokSinta });
+  assert.equal(khInRes.status, 'success', khInRes.message);
+
+  // KH-1: Owner corrects HADIR row from Admin -> Magang via ISO date (matching KehadiranPegawaiTab)
+  const fixToMagang = khEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP601', nama: 'Sinta Magang', tanggal: '2026-12-09', field: 'posisi', value: 'Magang', alasan: 'Salah pilih saat absen'
+  }, khOwnTok);
+  assert.equal(fixToMagang.status, 'success', fixToMagang.message);
+
+  // Now at 19:00 Sinta can clock out cleanly because SnapshotAbsensi jamPulangEfektif updated from 20:00 to 17:00
+  khEnv.setTimeIso('2026-12-09T19:00:00+07:00');
+  const khOwnTok2 = khEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokSinta2 = loginTestEmployee(khEnv, khOwnTok2, 'Sinta Magang', 'EMP601', '123456', 'khpos', '081200000601');
+  const khOutRes = khEnv.ctx.processForm({
+    nama: 'Sinta Magang', idPegawai: 'EMP601', posisi: 'Magang',
+    outlet: 'YZ_ MDP PASIR JAHA BALARAJA', status: 'PULANG', alasan: '', image: ''
+  }, { employeeToken: tokSinta2 });
+  assert.equal(khOutRes.status, 'success', khOutRes.message);
+
+  const dailyAfterFix = khEnv.ctx.getKehadiranHarian('2026-12-09', khOwnTok2);
+  assert.equal(dailyAfterFix.status, 'success');
+  const sintaDaily1 = dailyAfterFix.data.find((r) => r.nama === 'Sinta Magang');
+  assert.ok(sintaDaily1);
+  assert.equal(sintaDaily1.statusKehadiran, 'HADIR');
+  assert.equal(sintaDaily1.posisiPenugasan, 'Magang');
+  assert.equal(sintaDaily1.jamMasukJadwal, '09:00');
+  assert.equal(sintaDaily1.jamPulangJadwal, '17:00');
+  assert.equal(sintaDaily1.statusMasuk, 'TEPAT WAKTU');
+  assert.equal(sintaDaily1.statusMasukDetail, 'TEPAT WAKTU (Lebih Awal 30m)');
+  assert.equal(sintaDaily1.statusPulang, 'NORMAL');
+  assert.equal(sintaDaily1.jenisPenugasan, 'NORMAL');
+  assert.equal(sintaDaily1.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
+  assert.equal(dailyAfterFix.summary.telat, 0);
+
+  // KH-2: Owner overrides HADIR Magang -> Admin (BACKUP) and daily view recalculates schedule, lateness, and telat counter
+  const setAdminBkp = khEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP601', nama: 'Sinta Magang', tanggal: '2026-12-09', field: 'posisi', value: 'Admin', alasan: 'Backup Admin hari ini'
+  }, khOwnTok2);
+  assert.equal(setAdminBkp.status, 'success', setAdminBkp.message);
+
+  const dailyAfterBkp = khEnv.ctx.getKehadiranHarian('2026-12-09', khOwnTok2);
+  const sintaDaily2 = dailyAfterBkp.data.find((r) => r.nama === 'Sinta Magang');
+  assert.ok(sintaDaily2);
+  assert.equal(sintaDaily2.posisiPenugasan, 'Admin');
+  assert.equal(sintaDaily2.jamMasukJadwal, '08:00');
+  assert.equal(sintaDaily2.jamPulangJadwal, '20:00');
+  assert.equal(sintaDaily2.statusMasuk, 'TELAT');
+  assert.equal(sintaDaily2.statusMasukDetail, 'TELAT 30m');
+  assert.equal(sintaDaily2.statusPulang, 'PULANG CEPAT');
+  assert.equal(sintaDaily2.jenisPenugasan, 'BACKUP');
+  assert.equal(sintaDaily2.sumberJadwal, 'MATRIKS_POSISI_OVERRIDE');
+  assert.equal(dailyAfterBkp.summary.telat, 1);
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 2 KEHADIRAN TESTS (110 TOTAL) PASSED SUCCESSFULLY');
+
 
 
 
