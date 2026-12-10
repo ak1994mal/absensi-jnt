@@ -2176,9 +2176,10 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(sariRow.cells[7].statusKode, 'T');
   assert.equal(sariRow.cells[7].menitTelat, 15);
   assert.equal(sariRow.cells[7].backupKode, 'BKP');
+  assert.equal(sariRow.cells[7].backupLabel, 'BKP I');
   assert.equal(sariRow.cells[7].jenisPenugasan, 'BACKUP');
   assert.equal(sariRow.cells[7].posisiTugas, 'Admin');
-  assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*BACKUP Admin/);
+  assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*Admin Backup I.*BACKUP Admin/);
   assert.equal(sariRow.ringkasan.backup, 1);
 
   assert.equal(ratuRotRow.cells[8].statusKode, 'H');
@@ -2190,7 +2191,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const bkpPdf = bkpEnv.ctx.exportLaporanBulananPDF({ bulan: 11, tahun: 2026 }, bkpOwnTok2);
   assert.equal(bkpPdf.status, 'success');
   assert.match(bkpPdf.html, /<th[^>]*>BKP<\/th>/);
-  assert.match(bkpPdf.html, /\[BKP\]/);
+  assert.match(bkpPdf.html, /\[BKP I\]/);
   assert.match(bkpPdf.html, /\[ROT\]/);
 
   // MX-10: Cross-position / cross-outlet check-in without explicit JadwalHarian still detects BKP fallback
@@ -2510,7 +2511,127 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(andiKoreksi.data.statusMasukDetail, 'TELAT 30m');
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI TESTS (111 TOTAL) PASSED SUCCESSFULLY');
+// ==================================================================================
+// SMART BACKUP EXCLUSIVITY & TIERED BKP I/II/III TESTS (SB-1 .. SB-4)
+// ==================================================================================
+{
+  const sbEnv = createGasEnv('2026-12-10T08:00:00+07:00', {
+    extraEmployees: [
+      ['Admin A', 'EMP701', 'admina@jnt.test', 'p', '081200000701', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Magang B', 'EMP702', 'magangb@jnt.test', 'p', '081200000702', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Magang C', 'EMP703', 'magangc@jnt.test', 'p', '081200000703', '01/01/2026', '', 'AKTIF', '', ''],
+      ['Magang D', 'EMP704', 'magangd@jnt.test', 'p', '081200000704', '01/01/2026', '', 'AKTIF', '', '']
+    ]
+  });
+  sbEnv.sheets.get('Settings').rows[2][1] = 'FALSE';
+  sbEnv.sheets.get('Settings').rows[6][1] = '10';
+  sbEnv.sheets.get('DataPosisi').rows = [
+    ['Nama Posisi', 'Jam Masuk', 'Jam Pulang', 'Status Jam'],
+    ['Admin', '08:00', '20:00', 'TRUE'],
+    ['Admin (Backup)', '08:00', '20:00', 'TRUE'],
+    ['Magang', '09:00', '17:00', 'TRUE']
+  ];
+  const sbOwnTok = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const outletX = 'YZ_ MDP PASIR JAHA BALARAJA';
+  assert.equal(sbEnv.ctx.savePenempatan({ idPegawai: 'EMP701', nama: 'Admin A', outlet: outletX, posisi: 'Admin', jamMasuk: '08:00', jamPulang: '20:00', tanggalMulai: '2026-01-01' }, sbOwnTok).status, 'success');
+  assert.equal(sbEnv.ctx.savePenempatan({ idPegawai: 'EMP702', nama: 'Magang B', outlet: outletX, posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01' }, sbOwnTok).status, 'success');
+  assert.equal(sbEnv.ctx.savePenempatan({ idPegawai: 'EMP703', nama: 'Magang C', outlet: outletX, posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01' }, sbOwnTok).status, 'success');
+  assert.equal(sbEnv.ctx.savePenempatan({ idPegawai: 'EMP704', nama: 'Magang D', outlet: outletX, posisi: 'Magang', jamMasuk: '09:00', jamPulang: '17:00', tanggalMulai: '2026-01-01' }, sbOwnTok).status, 'success');
+
+  // SB-1 (Scenario A - Admin Hadir + Manual Override beaten by Exclusivity):
+  // Admin A clocks in at 08:00; Magang B clocks in at 08:10 as Admin; Magang C clocks in as Magang then Owner overrides C -> Admin (Backup)
+  const tokAdminA1 = loginTestEmployee(sbEnv, sbOwnTok, 'Admin A', 'EMP701', '123456', 'sb1', '081200000701');
+  const tokMagB1 = loginTestEmployee(sbEnv, sbOwnTok, 'Magang B', 'EMP702', '123456', 'sb2', '081200000702');
+  const tokMagC1 = loginTestEmployee(sbEnv, sbOwnTok, 'Magang C', 'EMP703', '123456', 'sb3', '081200000703');
+
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Admin A', idPegawai: 'EMP701', posisi: 'Admin', outlet: outletX, status: 'DATANG', alasan: '', image: '' }, { employeeToken: tokAdminA1 }).status, 'success');
+  sbEnv.setTimeIso('2026-12-10T08:10:00+07:00');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang B', idPegawai: 'EMP702', posisi: 'Admin', outlet: outletX, status: 'DATANG', alasan: '', image: '' }, { employeeToken: tokMagB1 }).status, 'success');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang C', idPegawai: 'EMP703', posisi: 'Magang', outlet: outletX, status: 'DATANG', alasan: '', image: '' }, { employeeToken: tokMagC1 }).status, 'success');
+
+  const sbOwnTok1 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  assert.equal(sbEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP703', nama: 'Magang C', tanggal: '10/12/2026', field: 'posisi', value: 'Admin (Backup)'
+  }, sbOwnTok1).status, 'success');
+
+  const matDay10 = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok1);
+  const rowB10 = matDay10.data.pegawai.find((p) => p.nama === 'Magang B');
+  const rowC10 = matDay10.data.pegawai.find((p) => p.nama === 'Magang C');
+  assert.equal(rowB10.cells[9].jenisPenugasan, 'NORMAL');
+  assert.equal(rowB10.cells[9].backupKode, '');
+  assert.equal(rowB10.cells[9].backupLabel, '');
+  assert.equal(rowB10.cells[9].posisiTugas, 'Magang');
+  assert.equal(rowC10.cells[9].jenisPenugasan, 'NORMAL');
+  assert.equal(rowC10.cells[9].backupKode, '');
+  assert.equal(rowC10.cells[9].backupLabel, '');
+  assert.equal(matDay10.data.grandTotal.backup, 0);
+
+  // SB-2 (Scenario B - Admin Absen SAKIT, 1 Backup -> BKP I):
+  assert.equal(sbEnv.ctx.saveKetidakhadiran({
+    idPegawai: 'EMP701', nama: 'Admin A', outlet: outletX, tanggal: '2026-12-11', status: 'SAKIT', alasan: 'Demam'
+  }, sbOwnTok1).status, 'success');
+  sbEnv.setTimeIso('2026-12-11T08:15:00+07:00');
+  const sbOwnTok2 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokMagB2 = loginTestEmployee(sbEnv, sbOwnTok2, 'Magang B', 'EMP702', '123456', 'sb2', '081200000702');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang B', idPegawai: 'EMP702', posisi: 'Admin', outlet: outletX, status: 'DATANG', alasan: 'Telat backup', image: '' }, { employeeToken: tokMagB2 }).status, 'success');
+
+  const matDay11 = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok2);
+  const rowB11 = matDay11.data.pegawai.find((p) => p.nama === 'Magang B');
+  assert.equal(rowB11.cells[10].backupKode, 'BKP');
+  assert.equal(rowB11.cells[10].backupLabel, 'BKP I');
+  assert.match(rowB11.cells[10].statusDetail, /Admin Backup I.*@ YZ_ MDP PASIR JAHA BALARAJA/);
+
+  // SB-3 (Scenario C - Admin Absen, 3 Backups sorted by arrival time & filtered view consistency):
+  // Day 12: Admin A absent (ALPA); Magang D checks in 08:30, Magang B checks in 08:00, Magang C checks in 08:15
+  sbEnv.setTimeIso('2026-12-12T08:00:00+07:00');
+  const sbOwnTok3 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokMagB3 = loginTestEmployee(sbEnv, sbOwnTok3, 'Magang B', 'EMP702', '123456', 'sb2', '081200000702');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang B', idPegawai: 'EMP702', posisi: 'Admin', outlet: outletX, status: 'DATANG', alasan: '', image: '' }, { employeeToken: tokMagB3 }).status, 'success');
+
+  sbEnv.setTimeIso('2026-12-12T08:15:00+07:00');
+  const sbOwnTok4 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokMagC4 = loginTestEmployee(sbEnv, sbOwnTok4, 'Magang C', 'EMP703', '123456', 'sb3', '081200000703');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang C', idPegawai: 'EMP703', posisi: 'Admin', outlet: outletX, status: 'DATANG', alasan: 'Backup 2', image: '' }, { employeeToken: tokMagC4 }).status, 'success');
+
+  sbEnv.setTimeIso('2026-12-12T08:30:00+07:00');
+  const sbOwnTok5 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokMagD5 = loginTestEmployee(sbEnv, sbOwnTok5, 'Magang D', 'EMP704', '123456', 'sb4', '081200000704');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang D', idPegawai: 'EMP704', posisi: 'Admin (Backup)', outlet: outletX, status: 'DATANG', alasan: 'Backup 3', image: '' }, { employeeToken: tokMagD5 }).status, 'success');
+
+  // Filter strictly by posisi = 'Magang' -> must still preserve Admin A exclusivity on day 10 and BKP I/II/III ranks on day 12!
+  const matFilteredMagang = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026, posisi: 'Magang' }, sbOwnTok5);
+  const fB = matFilteredMagang.data.pegawai.find((p) => p.nama === 'Magang B');
+  const fC = matFilteredMagang.data.pegawai.find((p) => p.nama === 'Magang C');
+  const fD = matFilteredMagang.data.pegawai.find((p) => p.nama === 'Magang D');
+  assert.equal(fB.cells[9].backupLabel, '', 'Filtered view must still honor Real Admin A exclusivity on 10/12');
+  assert.equal(fB.cells[11].backupLabel, 'BKP I');
+  assert.equal(fC.cells[11].backupLabel, 'BKP II');
+  assert.equal(fD.cells[11].backupLabel, 'BKP III');
+  assert.match(fC.cells[11].statusDetail, /Admin Backup II/);
+  assert.match(fD.cells[11].statusDetail, /Admin Backup III/);
+
+  const sbPdf = sbEnv.ctx.exportLaporanBulananPDF({ bulan: 12, tahun: 2026 }, sbOwnTok5);
+  assert.match(sbPdf.html, /\[BKP I\]/);
+  assert.match(sbPdf.html, /\[BKP II\]/);
+  assert.match(sbPdf.html, /\[BKP III\]/);
+
+  // SB-4 ("Admin (Backup)" does NOT count as Real Admin):
+  // Day 13: Only Magang B (overridden to "Admin (Backup)") and Magang C ("Admin") attend -> no pure Admin present -> both get BKP I & BKP II
+  sbEnv.setTimeIso('2026-12-13T08:05:00+07:00');
+  const sbOwnTok6 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const tokMagB6 = loginTestEmployee(sbEnv, sbOwnTok6, 'Magang B', 'EMP702', '123456', 'sb2', '081200000702');
+  const tokMagC6 = loginTestEmployee(sbEnv, sbOwnTok6, 'Magang C', 'EMP703', '123456', 'sb3', '081200000703');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang B', idPegawai: 'EMP702', posisi: 'Admin (Backup)', outlet: outletX, status: 'DATANG', alasan: '', image: '' }, { employeeToken: tokMagB6 }).status, 'success');
+  sbEnv.setTimeIso('2026-12-13T08:20:00+07:00');
+  assert.equal(sbEnv.ctx.processForm({ nama: 'Magang C', idPegawai: 'EMP703', posisi: 'Admin (Backup)', outlet: outletX, status: 'DATANG', alasan: 'Backup dua', image: '' }, { employeeToken: tokMagC6 }).status, 'success');
+
+  const sbOwnTok7 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
+  const matDay13 = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok7);
+  assert.equal(matDay13.data.pegawai.find((p) => p.nama === 'Magang B').cells[12].backupLabel, 'BKP I');
+  assert.equal(matDay13.data.pegawai.find((p) => p.nama === 'Magang C').cells[12].backupLabel, 'BKP II');
+}
+
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI + 4 SMART BACKUP TESTS (115 TOTAL) PASSED SUCCESSFULLY');
 
 
 

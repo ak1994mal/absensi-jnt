@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.5` (Ubah Posisi Tanpa Hitung Ulang Absen Aktual — Kehadiran Pegawai, Tabel Analisa & Koreksi Absensi) |
-| **Terakhir Diperbarui** | 9 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 111/111) |
+| **Versi Saat Ini** | `v2.12.6` (Smart Backup Logic: Eksklusivitas Admin Asli & Label Berjenjang BKP I/II/III) |
+| **Terakhir Diperbarui** | 10 Desember 2026 |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 115/115) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.12.6] — 10 Desember 2026
+- **FEATURE — Smart Backup Logic: Eksklusivitas Admin Asli & Label Berjenjang `BKP I/II/III` (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
+  - **Pre-Scan Kehadiran Admin Asli (`computeMatrixForEmployees`):** Memindai seluruh presensi aktif bulan berjalan untuk mendeteksi kehadiran posisi `"Admin"` murni (bukan `"Admin (Backup)"` atau pegawai non-admin yang membackup) di setiap kombinasi `outlet|tanggal`, sebelum filter tampilan diterapkan.
+  - **Aturan Eksklusivitas Ketat (`resolveMatrixCellAssignment(..., hasRealAdmin)`):** Jika minimal 1 Admin Asli hadir pada `outlet|tanggal` yang sama, seluruh pegawai lain di outlet tersebut dipaksa menjadi `NORMAL` dan label `BKP` dihapus (termasuk perubahan posisi manual Owner).
+  - **Pelabelan Berjenjang (`BKP I`, `BKP II`, `BKP III`):** Jika Admin Asli berhalangan hadir, seluruh kandidat backup aktif di outlet dan tanggal tersebut diurutkan berdasarkan `jamDatang` paling awal ke paling akhir untuk menghasilkan label Romawi deterministik (`backupLabel`), tampil seragam di sel tabel, tooltip (`Admin Backup [I/II/III] @ Outlet`), legenda, ekspor Excel (`.xlsx`), serta ekspor PDF (`exportLaporanBulananPDF`).
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 115/115 skenario lolos (`SB-1..SB-4` + `MX-9` untuk skenario Admin hadir, Admin sakit, 3 backup berjenjang lintas filter, dan validasi non-admin `Admin (Backup)`) serta sinkronisasi 100% byte-per-byte `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.5] — 9 Desember 2026
 - **FIX & FEATURE — Pertahankan Absen Aktual Saat Mengubah Posisi di Semua Menu (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/components/KehadiranPegawaiTab.tsx`, `src/components/TabelAnalisaKehadiran.tsx`, `src/components/KoreksiAbsensiTab.tsx`):**

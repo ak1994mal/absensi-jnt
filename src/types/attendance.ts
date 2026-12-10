@@ -300,6 +300,7 @@ export interface MatrixCellItem {
   jamMasukTarget?: string;
   jenisPenugasan?: JenisPenugasan | string;
   backupKode?: 'BKP' | 'ROT' | '';
+  backupLabel?: string;
   posisiTugas?: string;
   outletTugas?: string;
   rowIndexAbsensi: number | null;

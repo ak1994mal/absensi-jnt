@@ -638,8 +638,9 @@ export default function TabelAnalisaKehadiran({
       const rMasuk = aoa.length;
       const masukCells = emp.cells.map((c) => {
         if (c.jamMasuk !== '-') {
-          const bkpTag = c.backupKode
-            ? ` [${c.backupKode}: ${c.posisiTugas || '-'} @ ${c.outletTugas || '-'}]`
+          const bkpDisplay = c.backupLabel || c.backupKode;
+          const bkpTag = bkpDisplay
+            ? ` [${bkpDisplay}: ${c.posisiTugas || '-'} @ ${c.outletTugas || '-'}]`
             : '';
           if (c.statusKode === 'T' && c.menitTelat > 0) {
             return `${c.jamMasuk} (${c.statusDetail})${bkpTag}`;
@@ -952,7 +953,7 @@ export default function TabelAnalisaKehadiran({
                 {matrixData.dayHeaders.map((dh) => (
                   <th
                     key={`d-${dh.day}`}
-                    className={`border border-slate-200 min-w-[66px] px-1 py-1 text-center font-bold font-mono tabular-nums ${
+                    className={`border border-slate-200 min-w-[76px] px-1 py-1 text-center font-bold font-mono tabular-nums ${
                       dh.isSunday ? 'bg-gray-200 text-slate-700' : 'bg-slate-50 text-slate-800'
                     }`}
                   >
@@ -1110,6 +1111,13 @@ export default function TabelAnalisaKehadiran({
                         const isEditing = editingKey === editId;
                         const chipLabel = formatStatusChipText(cell);
 
+                        const bkpDisplay = cell.backupLabel || cell.backupKode || '';
+                        const cellTooltip = cell.statusDetail && cell.statusDetail !== '-'
+                          ? `${cell.tanggalDmy}: ${cell.statusDetail}`
+                          : (bkpDisplay
+                              ? `${cell.tanggalDmy}: Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
+                              : cell.tanggalDmy);
+
                         return (
                           <td
                             key={`in-${empKey}-${cell.day}`}
@@ -1117,15 +1125,11 @@ export default function TabelAnalisaKehadiran({
                               const ymd = toYmdFromDmy(cell.tanggalDmy);
                               if (ymd) setHoveredTanggalYmd(ymd);
                             }}
-                            title={
-                              cell.statusDetail && cell.statusDetail !== '-'
-                                ? `${cell.tanggalDmy}: ${cell.statusDetail}`
-                                : cell.tanggalDmy
-                            }
+                            title={cellTooltip}
                             className={`border border-slate-200 px-1 py-0.5 text-center h-[38px] align-middle ${cellBg}`}
                           >
                             <div className="flex flex-col items-center justify-center gap-0.5 leading-tight">
-                              {/* Status selector + optional BKP/ROT marker */}
+                              {/* Status selector + optional BKP I/II/III or ROT marker */}
                               <div className="flex items-center justify-center gap-0.5">
                                 <select
                                   aria-label={`Status ${emp.nama} tanggal ${cell.day}`}
@@ -1143,21 +1147,26 @@ export default function TabelAnalisaKehadiran({
                                     </option>
                                   ))}
                                 </select>
-                                {cell.backupKode && (
+                                {bkpDisplay && (
                                   <span
-                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight ${
+                                    title={
+                                      cell.backupKode === 'ROT'
+                                        ? `Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
+                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
+                                    }
+                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 ${
                                       cell.backupKode === 'ROT'
                                         ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
                                         : 'bg-purple-100 text-purple-800 border-purple-300'
                                     }`}
                                   >
-                                    {cell.backupKode}
+                                    {bkpDisplay}
                                   </span>
                                 )}
                               </div>
                               <span className="print-only text-[7px] font-bold">
                                 {chipLabel !== '-' ? chipLabel : ''}
-                                {cell.backupKode ? ` [${cell.backupKode}]` : ''}
+                                {bkpDisplay ? ` [${bkpDisplay}]` : ''}
                               </span>
 
                               {/* Masuk time inline editor */}
@@ -1383,10 +1392,10 @@ export default function TabelAnalisaKehadiran({
           <span className="px-1.5 py-0.5 rounded border bg-slate-200 text-slate-700 border-slate-300 font-bold text-[10px]">LIB</span> Libur
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px]">BKP</span> Admin Backup / Pengganti (setelah absen masuk)
+          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px] whitespace-nowrap">BKP I / II / III</span> Admin Backup berjenjang sesuai jam datang (hanya aktif jika Admin Asli tidak hadir)
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (setelah absen masuk)
+          <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (jika Admin Asli outlet tujuan tidak hadir)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-3 h-3 rounded bg-gray-200 border border-slate-300 inline-block" /> Minggu (M)

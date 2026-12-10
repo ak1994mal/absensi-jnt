@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-09-v2.12.5-preserve-actual-position-override";
+const BACKEND_VERSION = "2026-12-10-v2.12.6-smart-backup-logic";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -8282,7 +8282,26 @@ function cancelActiveKetidakhadiranOnDate(ss, emp, tanggalDmy, ownerName, reason
   return cancelled;
 }
 
-function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefault, empOutletDefault, pres) {
+function toRomanNumeral(num) {
+  const n = Math.floor(Number(num) || 0);
+  if (n <= 0) return "";
+  const table = [
+    [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"],
+    [100, "C"], [90, "XC"], [50, "L"], [40, "XL"],
+    [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]
+  ];
+  let rem = n;
+  let out = "";
+  for (let i = 0; i < table.length; i++) {
+    while (rem >= table[i][0]) {
+      out += table[i][1];
+      rem -= table[i][0];
+    }
+  }
+  return out;
+}
+
+function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefault, empOutletDefault, pres, hasRealAdmin) {
   const dateNameKey = tanggalDmy + "|" + normalizeTextKey(empNama);
   const normOut = pres.outlet && pres.outlet !== "-" ? normalizeOutletKey(pres.outlet) : "";
   const cleanJd = parseSheetTime(pres.jamDatang);
@@ -8321,7 +8340,22 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
     }
   }
 
-  // 3. Deteksi lintas posisi / lintas outlet (mis. Magang atau Admin outlet lain mem-backup)
+  // 3. Aturan Eksklusivitas: jika Admin Asli hadir di outlet & tanggal ini, seluruh non-ROTASI dipaksa NORMAL (hapus BKP)
+  if (hasRealAdmin === true && jenisPenugasan !== "ROTASI") {
+    const presPosStr = String(pres.posisi || "").trim();
+    const normalPos = (presPosStr && presPosStr.toLowerCase().indexOf("backup") === -1 && normalizeTextKey(presPosStr) !== "admin")
+      ? presPosStr
+      : (empPosisiDefault && empPosisiDefault !== "-" ? empPosisiDefault : (presPosStr || "-"));
+    return {
+      jenisPenugasan: "NORMAL",
+      backupKode: "",
+      backupLabel: "",
+      posisiTugas: normalPos || "-",
+      outletTugas: (pres.outlet && pres.outlet !== "-" ? pres.outlet : empOutletDefault) || "-"
+    };
+  }
+
+  // 4. Deteksi lintas posisi / lintas outlet (mis. Magang atau Admin outlet lain mem-backup)
   if (!jenisPenugasan || jenisPenugasan === "NORMAL") {
     const posDiff = empPosisiDefault && empPosisiDefault !== "-" && pres.posisi && pres.posisi !== "-" &&
       normalizeTextKey(pres.posisi) !== normalizeTextKey(empPosisiDefault);
@@ -8341,6 +8375,7 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
   return {
     jenisPenugasan: jenisPenugasan,
     backupKode: backupKode,
+    backupLabel: backupKode === "ROT" ? "ROT" : "",
     posisiTugas: posisiTugas || "-",
     outletTugas: outletTugas || "-"
   };
@@ -8445,6 +8480,101 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
   const cleanFilterPosisi = filterPosisi && String(filterPosisi).trim() !== "ALL" && String(filterPosisi).trim() !== "Semua"
     ? normalizeTextKey(filterPosisi) : "";
 
+  // Peta meta default seluruh pegawai aktif (digunakan untuk deteksi Admin Asli & penjenjangan BKP lintas filter)
+  const empMetaByKey = {};
+  employees.forEach(function(emp) {
+    const ek = normalizeTextKey(emp.nama);
+    const activePen = penempatanRows.find(function(p) {
+      return p.status === "AKTIF" && employeeMatches(p.idPegawai, p.nama, emp);
+    });
+    const inferred = inferredMetaByEmp[ek] || {};
+    empMetaByKey[ek] = {
+      posisi: (activePen && activePen.posisi) ? activePen.posisi : (inferred.posisi || "-"),
+      outlet: (activePen && activePen.outlet) ? activePen.outlet : (inferred.outlet || "-")
+    };
+  });
+
+  // Langkah A: Pre-Scan kehadiran Admin Asli ("Admin" murni, bukan "Admin (Backup)")
+  // Struktur: { "normalizedOutlet|tanggalDmy": true }
+  const realAdminPresenceMap = {};
+  Object.keys(presenceByEmpDate).forEach(function(key) {
+    const pres = presenceByEmpDate[key];
+    if (!pres || !isValidHHMM(pres.jamDatang)) return;
+    const sepIdx = key.lastIndexOf("|");
+    if (sepIdx === -1) return;
+    const ek = key.slice(0, sepIdx);
+    const tgl = key.slice(sepIdx + 1);
+    if (!ek || !tgl) return;
+
+    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
+    const basePos = meta.posisi && meta.posisi !== "-" ? meta.posisi : pres.posisi;
+    const effPresPos = pres.posisi && pres.posisi !== "-" ? pres.posisi : basePos;
+    if (normalizeTextKey(basePos) !== "admin" || normalizeTextKey(effPresPos) !== "admin") return;
+
+    const snaps = (arrivalLookup.snapByDateAndName && arrivalLookup.snapByDateAndName[tgl + "|" + ek]) || [];
+    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : (meta.outlet || "");
+    const normOut = normalizeOutletKey(effOut);
+    const cleanJd = parseSheetTime(pres.jamDatang);
+    const matchedSnap = snaps.find(function(s) {
+      return (!normOut || normalizeOutletKey(s.outlet) === normOut) && (!isValidHHMM(cleanJd) || s.waktuDatang === cleanJd);
+    }) || snaps[0];
+    if (matchedSnap && (matchedSnap.jenisPenugasan === "BACKUP" || matchedSnap.jenisPenugasan === "PENGGANTI" || matchedSnap.jenisPenugasan === "ROTASI")) {
+      return;
+    }
+
+    if (normOut) {
+      realAdminPresenceMap[normOut + "|" + tgl] = true;
+    }
+  });
+
+  // Langkah C: Pengelompokan & penjenjangan BKP (BKP I, BKP II, BKP III) berdasarkan jam datang paling awal
+  const bkpCandidatesByOutletDate = {};
+  Object.keys(presenceByEmpDate).forEach(function(key) {
+    const pres = presenceByEmpDate[key];
+    if (!pres || !isValidHHMM(pres.jamDatang)) return;
+    const sepIdx = key.lastIndexOf("|");
+    if (sepIdx === -1) return;
+    const ek = key.slice(0, sepIdx);
+    const tgl = key.slice(sepIdx + 1);
+    if (!ek || !tgl) return;
+
+    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
+    const empPosDef = meta.posisi || "-";
+    const empOutDef = meta.outlet || "-";
+    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : empOutDef;
+    const hasRealAdmin = !!realAdminPresenceMap[normalizeOutletKey(effOut) + "|" + tgl];
+    const assignInfo = resolveMatrixCellAssignment(arrivalLookup, tgl, pres.nama, empPosDef, empOutDef, pres, hasRealAdmin);
+    if (assignInfo.backupKode !== "BKP") return;
+
+    const targetOutKey = normalizeOutletKey(assignInfo.outletTugas && assignInfo.outletTugas !== "-" ? assignInfo.outletTugas : effOut);
+    const groupKey = targetOutKey + "|" + tgl;
+    if (!bkpCandidatesByOutletDate[groupKey]) {
+      bkpCandidatesByOutletDate[groupKey] = [];
+    }
+    bkpCandidatesByOutletDate[groupKey].push({
+      empDateKey: key,
+      empKey: ek,
+      minutes: timeStrToMinutes(pres.jamDatang)
+    });
+  });
+
+  const bkpRankByEmpDate = {};
+  Object.keys(bkpCandidatesByOutletDate).forEach(function(groupKey) {
+    const list = bkpCandidatesByOutletDate[groupKey];
+    list.sort(function(a, b) {
+      if (a.minutes !== b.minutes) return a.minutes - b.minutes;
+      return a.empKey < b.empKey ? -1 : (a.empKey > b.empKey ? 1 : 0);
+    });
+    for (let i = 0; i < list.length; i++) {
+      const roman = toRomanNumeral(i + 1);
+      bkpRankByEmpDate[list[i].empDateKey] = {
+        order: i + 1,
+        roman: roman,
+        label: "BKP " + roman
+      };
+    }
+  });
+
   const monthNames = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
@@ -8511,8 +8641,13 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, hdr.tanggalDmy, emp.nama, effOutlet, effPosisi, pres.jamDatang);
         const arrivalInfo = computeArrivalStatusDetail(pres.jamDatang, targetInfo.jamMasukTarget, pres.statusMasuk, targetInfo.isHoursActive);
 
-        // Deteksi penugasan BACKUP / ROTASI hanya setelah pegawai absen masuk
-        const assignInfo = resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres);
+        // Deteksi penugasan BACKUP / ROTASI hanya setelah pegawai absen masuk & patuhi aturan eksklusivitas Admin Asli
+        const hasRealAdmin = !!realAdminPresenceMap[normalizeOutletKey(effOutlet) + "|" + hdr.tanggalDmy];
+        const assignInfo = resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres, hasRealAdmin);
+        const bkpRank = assignInfo.backupKode === "BKP" ? bkpRankByEmpDate[key] : null;
+        const backupLabel = assignInfo.backupKode === "BKP"
+          ? (bkpRank ? bkpRank.label : "BKP I")
+          : (assignInfo.backupKode || "");
 
         const isTelat = pres.statusMasuk === "TELAT";
         const statusKode = isTelat ? "T" : "H";
@@ -8526,9 +8661,12 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         ringkasan.totalLembur += work.lembur;
         ringkasan.totalMenitTelat += menitTelat;
 
-        const fullDetail = assignInfo.backupKode
-          ? (arrivalInfo.statusMasukDetail + " • " + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + (assignInfo.outletTugas && assignInfo.outletTugas !== "-" ? (" @ " + assignInfo.outletTugas) : ""))
-          : arrivalInfo.statusMasukDetail;
+        const outletSuffix = (assignInfo.outletTugas && assignInfo.outletTugas !== "-") ? (" @ " + assignInfo.outletTugas) : "";
+        const fullDetail = assignInfo.backupKode === "BKP"
+          ? (arrivalInfo.statusMasukDetail + " • Admin Backup " + (bkpRank ? bkpRank.roman : "I") + " (" + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + ")" + outletSuffix)
+          : (assignInfo.backupKode
+              ? (arrivalInfo.statusMasukDetail + " • " + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + outletSuffix)
+              : arrivalInfo.statusMasukDetail);
 
         barisMasuk.push(pres.jamDatang);
         barisPulang.push(pres.jamPulang || "-");
@@ -8544,6 +8682,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
           jamMasukTarget: targetInfo.jamMasukTarget,
           jenisPenugasan: assignInfo.jenisPenugasan,
           backupKode: assignInfo.backupKode,
+          backupLabel: backupLabel,
           posisiTugas: assignInfo.posisiTugas,
           outletTugas: assignInfo.outletTugas,
           rowIndexAbsensi: pres.rowIndex,
@@ -9098,7 +9237,8 @@ function exportLaporanBulananPDF(data, ownerToken) {
   matrix.pegawai.forEach(function(p, idx) {
     html += "<tr><td rowspan='2'>" + (idx + 1) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.nama) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.posisi) + "</td><td>Masuk</td>";
     p.cells.forEach(function(c) {
-      const val = c.jamMasuk !== "-" ? (c.jamMasuk + (c.backupKode ? (" [" + c.backupKode + "]") : "")) : c.statusKode;
+      const bkpTag = c.backupLabel || c.backupKode || "";
+      const val = c.jamMasuk !== "-" ? (c.jamMasuk + (bkpTag ? (" [" + bkpTag + "]") : "")) : c.statusKode;
       const bg = c.backupKode && c.statusKode !== "T" ? " style='background:#faf5ff;'" : "";
       html += "<td" + bg + ">" + escapeHtmlBasic(val) + "</td>";
     });
