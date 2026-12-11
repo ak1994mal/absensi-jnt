@@ -704,6 +704,15 @@ export async function exportLaporanBulananPDF(params: {
   return gasPost('exportLaporanBulananPDF', params, true, 25000);
 }
 
+export async function exportPayrollBackupApi(params: {
+  bulan: number | string;
+  tahun: number;
+  outlet?: string;
+  posisi?: string;
+}) {
+  return gasPost('exportPayrollBackup', params, true, 25000);
+}
+
 export async function getAbsensiByDate(params: { tanggal?: string; outlet?: string; search?: string } = {}) {
   return gasPost(
     'getAbsensiByDate',

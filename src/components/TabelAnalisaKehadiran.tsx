@@ -7,12 +7,14 @@ import {
   Printer,
   RefreshCw,
   Table as TableIcon,
+  Wallet,
   X
 } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import {
   exportLaporanBulananPDF,
+  exportPayrollBackupApi,
   getLaporanBulananMatriks,
   parseHHMMToMinutes,
   updateAbsensiMatriks
@@ -21,7 +23,8 @@ import {
   MatrixBulananData,
   MatrixCellItem,
   MatrixPegawaiRow,
-  MatrixStatusKode
+  MatrixStatusKode,
+  PayrollBackupEmployeeItem
 } from '../types/attendance';
 
 interface TabelAnalisaKehadiranProps {
@@ -127,6 +130,7 @@ export default function TabelAnalisaKehadiran({
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [savingCount, setSavingCount] = useState<number>(0);
+  const [exportingPayroll, setExportingPayroll] = useState<boolean>(false);
 
   // Active inline time editing target: `${empKey}|${day}|masuk|pulang`
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -606,6 +610,97 @@ export default function TabelAnalisaKehadiran({
     window.print();
   };
 
+  const handleExportPayrollCsv = async () => {
+    if (!gasUrlConfigured) {
+      toast.error('URL Google Apps Script belum terkonfigurasi.');
+      return;
+    }
+    setExportingPayroll(true);
+    try {
+      const res = await exportPayrollBackupApi({
+        bulan,
+        tahun,
+        outlet: filterOutlet,
+        posisi: filterPosisi
+      });
+      if (res?.authRequired) {
+        onRequireOwnerReauth();
+        return;
+      }
+      if (res?.status !== 'success') {
+        toast.error(res?.message || 'Gagal mengekspor data payroll backup.');
+        return;
+      }
+      const list = Array.isArray(res.data) ? (res.data as PayrollBackupEmployeeItem[]) : [];
+      if (list.length === 0) {
+        toast.info('Belum ada data Admin Backup ber-honor pada periode & filter ini.');
+        return;
+      }
+
+      const escapeCsvField = (v: string | number) => {
+        const s = String(v ?? '');
+        if (/[",\r\n]/.test(s)) {
+          return `"${s.replace(/"/g, '""')}"`;
+        }
+        return s;
+      };
+
+      const header = [
+        'Nama Pegawai',
+        'Posisi',
+        'Outlet Asal',
+        'Total Hari Backup',
+        'Total Unit Honor',
+        'Tanggal Backup',
+        'Outlet Tugas',
+        'Unit Honor Harian',
+        'Label'
+      ];
+      const csvLines: string[] = [header.map(escapeCsvField).join(',')];
+
+      list.forEach((emp) => {
+        const empTotalHonor = Number(emp.totalUnitHonor ?? 0).toFixed(2);
+        const details = Array.isArray(emp.detailHarian) ? emp.detailHarian : [];
+        details.forEach((d) => {
+          csvLines.push(
+            [
+              emp.nama,
+              emp.posisi,
+              emp.outletAsal,
+              emp.totalHariBackup,
+              empTotalHonor,
+              d.tanggal,
+              d.outletTugas,
+              Number(d.unitHonor ?? 0).toFixed(2),
+              d.label
+            ]
+              .map(escapeCsvField)
+              .join(',')
+          );
+        });
+      });
+
+      const bom = '\uFEFF';
+      const blob = new Blob([bom + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const monthName = MONTH_OPTIONS.find((m) => m.value === bulan)?.label || String(bulan).padStart(2, '0');
+      const filename = `Payroll_Backup_${monthName}_${tahun}.csv`;
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      toast.success(`Payroll Backup CSV (${list.length} pegawai) berhasil diunduh.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mengunduh Payroll Backup CSV.');
+    } finally {
+      setExportingPayroll(false);
+    }
+  };
+
   const handleExportExcel = () => {
     if (!matrixData) return;
     const days = matrixData.dayHeaders;
@@ -616,8 +711,8 @@ export default function TabelAnalisaKehadiran({
     const titleRow = [`TABEL ANALISA KEHADIRAN PEGAWAI — ${periodLabel.toUpperCase()}`];
     const metaRow = [`Outlet: ${outletLabel} | Posisi: ${posisiLabel}`];
 
-    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'BKP', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat'];
-    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', '', ''];
+    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'BKP', 'Honor', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat'];
+    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', '', '', ''];
 
     const aoa: (string | number)[][] = [titleRow, metaRow, [], headerRow1, headerRow2];
     const merges: XLSX.Range[] = [
@@ -630,7 +725,7 @@ export default function TabelAnalisaKehadiran({
       { s: { r: 3, c: 3 }, e: { r: 4, c: 3 } }
     ];
     const summaryStartCol = 4 + days.length;
-    for (let sc = 0; sc < 10; sc++) {
+    for (let sc = 0; sc < 11; sc++) {
       merges.push({ s: { r: 3, c: summaryStartCol + sc }, e: { r: 4, c: summaryStartCol + sc } });
     }
 
@@ -664,6 +759,7 @@ export default function TabelAnalisaKehadiran({
         emp.ringkasan.alpa,
         emp.ringkasan.libur,
         emp.ringkasan.backup ?? 0,
+        Number(Number(emp.ringkasan.totalUnitHonor ?? 0).toFixed(2)),
         emp.ringkasan.totalJamKerja,
         emp.ringkasan.totalLembur,
         emp.ringkasan.totalMenitTelat
@@ -674,13 +770,13 @@ export default function TabelAnalisaKehadiran({
         '',
         'Pulang',
         ...pulangCells,
-        '', '', '', '', '', '', '', '', '', ''
+        '', '', '', '', '', '', '', '', '', '', ''
       ]);
 
       merges.push({ s: { r: rMasuk, c: 0 }, e: { r: rMasuk + 1, c: 0 } });
       merges.push({ s: { r: rMasuk, c: 1 }, e: { r: rMasuk + 1, c: 1 } });
       merges.push({ s: { r: rMasuk, c: 2 }, e: { r: rMasuk + 1, c: 2 } });
-      for (let sc = 0; sc < 10; sc++) {
+      for (let sc = 0; sc < 11; sc++) {
         merges.push({
           s: { r: rMasuk, c: summaryStartCol + sc },
           e: { r: rMasuk + 1, c: summaryStartCol + sc }
@@ -702,6 +798,7 @@ export default function TabelAnalisaKehadiran({
       gt.alpa,
       gt.libur,
       gt.backup ?? 0,
+      Number(Number(gt.totalUnitHonor ?? 0).toFixed(2)),
       gt.totalJamKerja,
       gt.totalLembur,
       gt.totalMenitTelat
@@ -722,6 +819,7 @@ export default function TabelAnalisaKehadiran({
       { wch: 5 },
       { wch: 6 },
       { wch: 6 },
+      { wch: 8 },
       { wch: 13 },
       { wch: 10 },
       { wch: 11 }
@@ -836,6 +934,20 @@ export default function TabelAnalisaKehadiran({
 
           <button
             type="button"
+            onClick={handleExportPayrollCsv}
+            disabled={exportingPayroll || !matrixData || matrixData.pegawai.length === 0}
+            className="h-[36px] px-3 rounded-md bg-purple-700 hover:bg-purple-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+          >
+            {exportingPayroll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Wallet className="w-3.5 h-3.5" />
+            )}
+            <span>Ekspor Payroll Backup (CSV)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportExcel}
             disabled={!matrixData || matrixData.pegawai.length === 0}
             className="h-[36px] px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
@@ -941,7 +1053,7 @@ export default function TabelAnalisaKehadiran({
                   Tanggal ({matrixData.periodeLabel})
                 </th>
                 <th
-                  colSpan={10}
+                  colSpan={11}
                   className="bg-slate-100 border border-slate-200 border-l-2 border-l-slate-300 px-2 py-1 text-center font-bold tracking-wide uppercase text-[11px]"
                 >
                   Ringkasan
@@ -1008,6 +1120,13 @@ export default function TabelAnalisaKehadiran({
                   className="border border-slate-200 bg-purple-50 text-purple-800 min-w-[42px] px-1.5 py-1 text-center font-bold"
                 >
                   BKP
+                </th>
+                <th
+                  rowSpan={2}
+                  title="Total Unit Honor Backup (1/n per hari backup)"
+                  className="border border-slate-200 bg-purple-50 text-purple-900 min-w-[58px] px-1.5 py-1 text-right font-bold"
+                >
+                  Honor
                 </th>
                 <th
                   rowSpan={2}
@@ -1112,11 +1231,20 @@ export default function TabelAnalisaKehadiran({
                         const chipLabel = formatStatusChipText(cell);
 
                         const bkpDisplay = cell.backupLabel || cell.backupKode || '';
-                        const cellTooltip = cell.statusDetail && cell.statusDetail !== '-'
+                        const unitHonorVal = Number(cell.unitHonor ?? 0);
+                        const honorInfoText =
+                          cell.backupKode === 'BKP' && unitHonorVal > 0
+                            ? `Unit Honor: ${unitHonorVal.toFixed(2)} (dibagi ${cell.backupDivider || 1})`
+                            : '';
+                        const baseTooltip = cell.statusDetail && cell.statusDetail !== '-'
                           ? `${cell.tanggalDmy}: ${cell.statusDetail}`
                           : (bkpDisplay
                               ? `${cell.tanggalDmy}: Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
                               : cell.tanggalDmy);
+                        const cellTooltip =
+                          honorInfoText && !baseTooltip.includes('Unit Honor:')
+                            ? `${baseTooltip} • ${honorInfoText}`
+                            : baseTooltip;
 
                         return (
                           <td
@@ -1152,7 +1280,7 @@ export default function TabelAnalisaKehadiran({
                                     title={
                                       cell.backupKode === 'ROT'
                                         ? `Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
-                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
+                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''}`
                                     }
                                     className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 ${
                                       cell.backupKode === 'ROT'
@@ -1242,6 +1370,12 @@ export default function TabelAnalisaKehadiran({
                         className="border border-slate-200 bg-purple-50/40 px-1.5 py-1.5 text-center font-mono tabular-nums font-bold text-purple-800 align-middle"
                       >
                         {emp.ringkasan.backup ?? 0}
+                      </td>
+                      <td
+                        rowSpan={2}
+                        className="border border-slate-200 bg-purple-50/40 px-2 py-1.5 text-right font-mono tabular-nums font-bold text-purple-900 align-middle whitespace-nowrap"
+                      >
+                        {Number(emp.ringkasan.totalUnitHonor ?? 0).toFixed(2)}
                       </td>
                       <td
                         rowSpan={2}
@@ -1354,6 +1488,9 @@ export default function TabelAnalisaKehadiran({
                 </td>
                 <td className="border border-slate-200 bg-purple-50/60 px-1.5 py-2 text-center font-mono tabular-nums text-purple-800">
                   {matrixData.grandTotal.backup ?? 0}
+                </td>
+                <td className="border border-slate-200 bg-purple-50/60 px-2 py-2 text-right font-mono tabular-nums text-purple-900 whitespace-nowrap">
+                  {Number(matrixData.grandTotal.totalUnitHonor ?? 0).toFixed(2)}
                 </td>
                 <td className="border border-slate-200 px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                   {matrixData.grandTotal.totalJamKerja}

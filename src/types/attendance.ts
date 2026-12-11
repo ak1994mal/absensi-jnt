@@ -301,6 +301,8 @@ export interface MatrixCellItem {
   jenisPenugasan?: JenisPenugasan | string;
   backupKode?: 'BKP' | 'ROT' | '';
   backupLabel?: string;
+  unitHonor?: number;
+  backupDivider?: number;
   posisiTugas?: string;
   outletTugas?: string;
   rowIndexAbsensi: number | null;
@@ -315,10 +317,29 @@ export interface MatrixRingkasan {
   alpa: number;
   libur: number;
   backup?: number;
+  totalUnitHonor?: number;
   totalMenitKerja: number;
   totalJamKerja: string;
   totalLembur: number;
   totalMenitTelat: number;
+}
+
+export interface PayrollBackupDetailItem {
+  tanggal: string;
+  outletTugas: string;
+  unitHonor: number;
+  divider?: number;
+  label: string;
+}
+
+export interface PayrollBackupEmployeeItem {
+  idPegawai?: string;
+  nama: string;
+  posisi: string;
+  outletAsal: string;
+  totalHariBackup: number;
+  totalUnitHonor: number;
+  detailHarian: PayrollBackupDetailItem[];
 }
 
 export interface MatrixPegawaiRow {

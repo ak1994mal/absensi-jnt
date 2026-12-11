@@ -2177,22 +2177,35 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(sariRow.cells[7].menitTelat, 15);
   assert.equal(sariRow.cells[7].backupKode, 'BKP');
   assert.equal(sariRow.cells[7].backupLabel, 'BKP I');
+  assert.equal(sariRow.cells[7].unitHonor, 1);
   assert.equal(sariRow.cells[7].jenisPenugasan, 'BACKUP');
   assert.equal(sariRow.cells[7].posisiTugas, 'Admin');
   assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*Admin Backup I.*BACKUP Admin/);
   assert.equal(sariRow.ringkasan.backup, 1);
+  assert.equal(sariRow.ringkasan.totalUnitHonor, 1);
 
   assert.equal(ratuRotRow.cells[8].statusKode, 'H');
   assert.equal(ratuRotRow.cells[8].backupKode, 'ROT');
+  assert.equal(ratuRotRow.cells[8].unitHonor, 0, 'ROTASI must NOT earn backup unitHonor');
   assert.equal(ratuRotRow.cells[8].outletTugas, 'YZ_ MDP JAYANTI CIKANDE');
   assert.equal(ratuRotRow.ringkasan.backup, 1);
+  assert.equal(ratuRotRow.ringkasan.totalUnitHonor, 0);
   assert.equal(afterCheckIn.data.grandTotal.backup, 2);
+  assert.equal(afterCheckIn.data.grandTotal.totalUnitHonor, 1);
 
   const bkpPdf = bkpEnv.ctx.exportLaporanBulananPDF({ bulan: 11, tahun: 2026 }, bkpOwnTok2);
   assert.equal(bkpPdf.status, 'success');
   assert.match(bkpPdf.html, /<th[^>]*>BKP<\/th>/);
+  assert.match(bkpPdf.html, /<th[^>]*>Honor<\/th>/);
   assert.match(bkpPdf.html, /\[BKP I\]/);
   assert.match(bkpPdf.html, /\[ROT\]/);
+
+  // PB-1 (in MX env): exportPayrollBackup excludes ROT-only employees (Ratu Devi) and keeps BKP earners (Sari Magang)
+  const mxPayroll = bkpEnv.ctx.exportPayrollBackup({ bulan: 11, tahun: 2026 }, bkpOwnTok2);
+  assert.equal(mxPayroll.status, 'success');
+  assert.equal(mxPayroll.data.length, 1);
+  assert.equal(mxPayroll.data[0].nama, 'Sari Magang');
+  assert.equal(mxPayroll.data[0].totalUnitHonor, 1);
 
   // MX-10: Cross-position / cross-outlet check-in without explicit JadwalHarian still detects BKP fallback
   bkpEnv.setTimeIso('2026-11-10T08:00:00+07:00');
@@ -2560,13 +2573,16 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(rowB10.cells[9].jenisPenugasan, 'NORMAL');
   assert.equal(rowB10.cells[9].backupKode, '');
   assert.equal(rowB10.cells[9].backupLabel, '');
+  assert.equal(rowB10.cells[9].unitHonor, 0);
   assert.equal(rowB10.cells[9].posisiTugas, 'Magang');
   assert.equal(rowC10.cells[9].jenisPenugasan, 'NORMAL');
   assert.equal(rowC10.cells[9].backupKode, '');
   assert.equal(rowC10.cells[9].backupLabel, '');
+  assert.equal(rowC10.cells[9].unitHonor, 0);
   assert.equal(matDay10.data.grandTotal.backup, 0);
+  assert.equal(matDay10.data.grandTotal.totalUnitHonor, 0);
 
-  // SB-2 (Scenario B - Admin Absen SAKIT, 1 Backup -> BKP I):
+  // SB-2 (Scenario B - Admin Absen SAKIT, 1 Backup -> BKP I, unitHonor = 1.00):
   assert.equal(sbEnv.ctx.saveKetidakhadiran({
     idPegawai: 'EMP701', nama: 'Admin A', outlet: outletX, tanggal: '2026-12-11', status: 'SAKIT', alasan: 'Demam'
   }, sbOwnTok1).status, 'success');
@@ -2579,9 +2595,11 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const rowB11 = matDay11.data.pegawai.find((p) => p.nama === 'Magang B');
   assert.equal(rowB11.cells[10].backupKode, 'BKP');
   assert.equal(rowB11.cells[10].backupLabel, 'BKP I');
-  assert.match(rowB11.cells[10].statusDetail, /Admin Backup I.*@ YZ_ MDP PASIR JAHA BALARAJA/);
+  assert.equal(rowB11.cells[10].unitHonor, 1);
+  assert.equal(rowB11.cells[10].backupDivider, 1);
+  assert.match(rowB11.cells[10].statusDetail, /Admin Backup I.*@ YZ_ MDP PASIR JAHA BALARAJA.*Unit Honor: 1\.00/);
 
-  // SB-3 (Scenario C - Admin Absen, 3 Backups sorted by arrival time & filtered view consistency):
+  // SB-3 (Scenario C - Admin Absen, 3 Backups sorted by arrival time & filtered view consistency, unitHonor = 0.33 each):
   // Day 12: Admin A absent (ALPA); Magang D checks in 08:30, Magang B checks in 08:00, Magang C checks in 08:15
   sbEnv.setTimeIso('2026-12-12T08:00:00+07:00');
   const sbOwnTok3 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
@@ -2598,7 +2616,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const tokMagD5 = loginTestEmployee(sbEnv, sbOwnTok5, 'Magang D', 'EMP704', '123456', 'sb4', '081200000704');
   assert.equal(sbEnv.ctx.processForm({ nama: 'Magang D', idPegawai: 'EMP704', posisi: 'Admin (Backup)', outlet: outletX, status: 'DATANG', alasan: 'Backup 3', image: '' }, { employeeToken: tokMagD5 }).status, 'success');
 
-  // Filter strictly by posisi = 'Magang' -> must still preserve Admin A exclusivity on day 10 and BKP I/II/III ranks on day 12!
+  // Filter strictly by posisi = 'Magang' -> must still preserve Admin A exclusivity on day 10 and BKP I/II/III + 0.33 unitHonor on day 12!
   const matFilteredMagang = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026, posisi: 'Magang' }, sbOwnTok5);
   const fB = matFilteredMagang.data.pegawai.find((p) => p.nama === 'Magang B');
   const fC = matFilteredMagang.data.pegawai.find((p) => p.nama === 'Magang C');
@@ -2607,6 +2625,11 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(fB.cells[11].backupLabel, 'BKP I');
   assert.equal(fC.cells[11].backupLabel, 'BKP II');
   assert.equal(fD.cells[11].backupLabel, 'BKP III');
+  assert.equal(fB.cells[11].unitHonor, 0.33);
+  assert.equal(fC.cells[11].unitHonor, 0.33);
+  assert.equal(fD.cells[11].unitHonor, 0.33);
+  assert.equal(fB.cells[11].backupDivider, 3);
+  assert.equal(fB.ringkasan.totalUnitHonor, 1.33); // 1.00 (day 11) + 0.33 (day 12)
   assert.match(fC.cells[11].statusDetail, /Admin Backup II/);
   assert.match(fD.cells[11].statusDetail, /Admin Backup III/);
 
@@ -2614,9 +2637,10 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.match(sbPdf.html, /\[BKP I\]/);
   assert.match(sbPdf.html, /\[BKP II\]/);
   assert.match(sbPdf.html, /\[BKP III\]/);
+  assert.match(sbPdf.html, /1\.33/);
 
   // SB-4 ("Admin (Backup)" does NOT count as Real Admin):
-  // Day 13: Only Magang B (overridden to "Admin (Backup)") and Magang C ("Admin") attend -> no pure Admin present -> both get BKP I & BKP II
+  // Day 13: Only Magang B and Magang C attend as Admin (Backup) -> 2 backups -> BKP I & BKP II with 0.50 unitHonor each
   sbEnv.setTimeIso('2026-12-13T08:05:00+07:00');
   const sbOwnTok6 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
   const tokMagB6 = loginTestEmployee(sbEnv, sbOwnTok6, 'Magang B', 'EMP702', '123456', 'sb2', '081200000702');
@@ -2627,11 +2651,45 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
 
   const sbOwnTok7 = sbEnv.ctx.ownerLogin({ password: 'SecretOwner#2026' }).token;
   const matDay13 = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok7);
-  assert.equal(matDay13.data.pegawai.find((p) => p.nama === 'Magang B').cells[12].backupLabel, 'BKP I');
-  assert.equal(matDay13.data.pegawai.find((p) => p.nama === 'Magang C').cells[12].backupLabel, 'BKP II');
+  const bFinal = matDay13.data.pegawai.find((p) => p.nama === 'Magang B');
+  const cFinal = matDay13.data.pegawai.find((p) => p.nama === 'Magang C');
+  assert.equal(bFinal.cells[12].backupLabel, 'BKP I');
+  assert.equal(bFinal.cells[12].unitHonor, 0.5);
+  assert.equal(cFinal.cells[12].backupLabel, 'BKP II');
+  assert.equal(cFinal.cells[12].unitHonor, 0.5);
+  assert.equal(bFinal.ringkasan.totalUnitHonor, 1.83); // 1.00 + 0.33 + 0.50
+  assert.equal(cFinal.ringkasan.totalUnitHonor, 0.83); // 0.33 + 0.50
+
+  // PB-2: exportPayrollBackup requires valid ownerToken and returns structured detailHarian + grandTotalUnitHonor
+  const unauthPayroll = sbEnv.ctx.exportPayrollBackup({ bulan: 12, tahun: 2026 }, 'bad-token');
+  assert.equal(unauthPayroll.status, 'error');
+  assert.equal(unauthPayroll.authRequired, true);
+
+  const payrollRes = sbEnv.ctx.exportPayrollBackup({ bulan: 12, tahun: 2026 }, sbOwnTok7);
+  assert.equal(payrollRes.status, 'success', payrollRes.message);
+  assert.equal(payrollRes.data.length, 3); // Admin A (0 honor) excluded!
+  assert.equal(payrollRes.grandTotalUnitHonor, 2.99); // 1.83 + 0.83 + 0.33
+  const pB = payrollRes.data.find((x) => x.nama === 'Magang B');
+  const pC = payrollRes.data.find((x) => x.nama === 'Magang C');
+  const pD = payrollRes.data.find((x) => x.nama === 'Magang D');
+  assert.equal(pB.totalHariBackup, 3);
+  assert.equal(pB.totalUnitHonor, 1.83);
+  assert.equal(pB.detailHarian.length, 3);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(pB.detailHarian.map((d) => ({ t: d.tanggal, u: d.unitHonor, l: d.label })))),
+    [
+      { t: '11/12/2026', u: 1, l: 'BKP I' },
+      { t: '12/12/2026', u: 0.33, l: 'BKP I' },
+      { t: '13/12/2026', u: 0.5, l: 'BKP I' }
+    ]
+  );
+  assert.equal(pC.totalHariBackup, 2);
+  assert.equal(pC.totalUnitHonor, 0.83);
+  assert.equal(pD.totalHariBackup, 1);
+  assert.equal(pD.totalUnitHonor, 0.33);
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI + 4 SMART BACKUP TESTS (115 TOTAL) PASSED SUCCESSFULLY');
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI + 4 SMART BACKUP + 2 PAYROLL TESTS (117 TOTAL) PASSED SUCCESSFULLY');
 
 
 

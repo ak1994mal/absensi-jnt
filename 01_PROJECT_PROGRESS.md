@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.12.6` (Smart Backup Logic: Eksklusivitas Admin Asli & Label Berjenjang BKP I/II/III) |
+| **Versi Saat Ini** | `v2.13.0` (Unit Honor Backup 1/n, Kolom Honor & Ekspor Payroll Backup CSV) |
 | **Terakhir Diperbarui** | 10 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 115/115) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 117/117) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.13.0] — 10 Desember 2026
+- **FEATURE — Unit Honor Backup (`1/n`), Kolom Honor & Ekspor Payroll CSV (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
+  - **Kalkulasi Proporsional `1/n` (`computeMatrixForEmployees`):** Untuk setiap sel `BKP` (saat Admin Asli absen; `ROT` bernilai `0`), menghitung `unitHonor = Number((1 / n).toFixed(2))` berdasarkan jumlah backup aktif ($n$) pada kombinasi `outlet|tanggal`, serta mengakumulasi `ringkasan.totalUnitHonor` per pegawai dan `grandTotal.totalUnitHonor`.
+  - **Endpoint `exportPayrollBackup` (POST + `ownerToken`):** Menghasilkan rincian payroll terstruktur (`totalHariBackup`, `totalUnitHonor`, dan `detailHarian`) khusus pegawai dengan `totalUnitHonor > 0`, dilengkapi audit log `exportPayrollBackup`.
+  - **Kolom `Honor` & Multi-Export (`TabelAnalisaKehadiran.tsx` & PDF):** Menambahkan kolom `Honor` (2 desimal, rata kanan `tabular-nums`) pada Tabel Analisa layar, `Export Excel (.xlsx)`, dan `exportLaporanBulananPDF`, menampilkan rincian `Unit Honor: 0.XX (dibagi n)` di tooltip sel backup, serta tombol **Ekspor Payroll Backup (CSV)** untuk mengunduh `Payroll_Backup_[Bulan]_[Tahun].csv` format baris-per-hari siap buka di Excel.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 117/117 skenario lolos (`SB-1..4` + `PB-1..2` mencakup pembagian `1.00`, `0.50`, `0.33`, eksklusi `ROT`, validasi `ownerToken`, dan pembulatan total pegawai) serta sinkronisasi 100% `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.12.6] — 10 Desember 2026
 - **FEATURE — Smart Backup Logic: Eksklusivitas Admin Asli & Label Berjenjang `BKP I/II/III` (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**

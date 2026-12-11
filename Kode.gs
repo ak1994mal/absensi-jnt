@@ -1,4 +1,4 @@
-const BACKEND_VERSION = "2026-12-10-v2.12.6-smart-backup-logic";
+const BACKEND_VERSION = "2026-12-10-v2.13.0-payroll-backup-unit";
 const FOLDER_INTI_ID = "14Spw44yA0pGTajzildh0egJ-KuqFF7Gq";
 const SPREADSHEET_ID = "1f9WVUQSVShJyqRnNgR3MlynCk3znbDQ8qoAWMLb1fWA";
 const FOLDER_FOTO_ID = "1mhDtsYrdtdv2nl5dwjax8URSAGKYzatY";
@@ -281,6 +281,8 @@ function doPost(e) {
       result = updateAbsensiMatriks(data, ownerToken);
     } else if (action === 'exportLaporanBulananPDF') {
       result = exportLaporanBulananPDF(data, ownerToken);
+    } else if (action === 'exportPayrollBackup') {
+      result = exportPayrollBackup(data, ownerToken);
     } else {
       result = { status: 'error', message: 'Aksi POST tidak valid', backendVersion: BACKEND_VERSION };
     }
@@ -293,7 +295,7 @@ function doPost(e) {
       'registerFaceDescriptor', 'deleteFaceDescriptor', 'loginFaceRecognition',
       'getPegawai', 'getRiwayat', 'getRiwayatBulan', 'getRingkasanHarian',
       'getPegawaiDetail', 'processForm',
-      'updateAbsensiMatriks', 'exportLaporanBulananPDF'
+      'updateAbsensiMatriks', 'exportLaporanBulananPDF', 'exportPayrollBackup'
     ];
     if (selfLoggedActions.indexOf(action) === -1 && action !== 'getAuditLogs') {
       const actorLabel = ownerToken ? 'Owner' : (employeeToken ? 'Pegawai' : 'anonymous');
@@ -8565,12 +8567,16 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       if (a.minutes !== b.minutes) return a.minutes - b.minutes;
       return a.empKey < b.empKey ? -1 : (a.empKey > b.empKey ? 1 : 0);
     });
+    const groupSize = list.length || 1;
+    const unitHonor = Number((1 / groupSize).toFixed(2));
     for (let i = 0; i < list.length; i++) {
       const roman = toRomanNumeral(i + 1);
       bkpRankByEmpDate[list[i].empDateKey] = {
         order: i + 1,
         roman: roman,
-        label: "BKP " + roman
+        label: "BKP " + roman,
+        unitHonor: unitHonor,
+        divider: groupSize
       };
     }
   });
@@ -8589,6 +8595,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     alpa: 0,
     libur: 0,
     backup: 0,
+    totalUnitHonor: 0,
     totalMenitKerja: 0,
     totalJamKerja: "0j 0m",
     totalLembur: 0,
@@ -8622,6 +8629,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       alpa: 0,
       libur: 0,
       backup: 0,
+      totalUnitHonor: 0,
       totalMenitKerja: 0,
       totalJamKerja: "0j 0m",
       totalLembur: 0,
@@ -8648,6 +8656,12 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         const backupLabel = assignInfo.backupKode === "BKP"
           ? (bkpRank ? bkpRank.label : "BKP I")
           : (assignInfo.backupKode || "");
+        const cellUnitHonor = assignInfo.backupKode === "BKP"
+          ? (bkpRank ? bkpRank.unitHonor : 1)
+          : 0;
+        const cellDivider = assignInfo.backupKode === "BKP"
+          ? (bkpRank ? bkpRank.divider : 1)
+          : 0;
 
         const isTelat = pres.statusMasuk === "TELAT";
         const statusKode = isTelat ? "T" : "H";
@@ -8657,13 +8671,17 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         ringkasan.hadir += 1;
         if (isTelat) ringkasan.terlambat += 1;
         if (assignInfo.backupKode) ringkasan.backup += 1;
+        if (cellUnitHonor > 0) {
+          ringkasan.totalUnitHonor = Number((ringkasan.totalUnitHonor + cellUnitHonor).toFixed(2));
+        }
         ringkasan.totalMenitKerja += work.menit;
         ringkasan.totalLembur += work.lembur;
         ringkasan.totalMenitTelat += menitTelat;
 
         const outletSuffix = (assignInfo.outletTugas && assignInfo.outletTugas !== "-") ? (" @ " + assignInfo.outletTugas) : "";
+        const honorSuffix = cellUnitHonor > 0 ? (" • Unit Honor: " + cellUnitHonor.toFixed(2) + " (dibagi " + cellDivider + ")") : "";
         const fullDetail = assignInfo.backupKode === "BKP"
-          ? (arrivalInfo.statusMasukDetail + " • Admin Backup " + (bkpRank ? bkpRank.roman : "I") + " (" + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + ")" + outletSuffix)
+          ? (arrivalInfo.statusMasukDetail + " • Admin Backup " + (bkpRank ? bkpRank.roman : "I") + " (" + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + ")" + outletSuffix + honorSuffix)
           : (assignInfo.backupKode
               ? (arrivalInfo.statusMasukDetail + " • " + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + outletSuffix)
               : arrivalInfo.statusMasukDetail);
@@ -8683,6 +8701,8 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
           jenisPenugasan: assignInfo.jenisPenugasan,
           backupKode: assignInfo.backupKode,
           backupLabel: backupLabel,
+          unitHonor: cellUnitHonor,
+          backupDivider: cellDivider,
           posisiTugas: assignInfo.posisiTugas,
           outletTugas: assignInfo.outletTugas,
           rowIndexAbsensi: pres.rowIndex,
@@ -8764,6 +8784,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     grandTotal.alpa += ringkasan.alpa;
     grandTotal.libur += ringkasan.libur;
     grandTotal.backup += ringkasan.backup;
+    grandTotal.totalUnitHonor = Number((grandTotal.totalUnitHonor + (ringkasan.totalUnitHonor || 0)).toFixed(2));
     grandTotal.totalMenitKerja += ringkasan.totalMenitKerja;
     grandTotal.totalLembur += ringkasan.totalLembur;
     grandTotal.totalMenitTelat += ringkasan.totalMenitTelat;
@@ -9228,7 +9249,7 @@ function exportLaporanBulananPDF(data, ownerToken) {
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + h.day + "</th>";
   });
-  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
+  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>Honor</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + escapeHtmlBasic(h.hariSingkat) + "</th>";
   });
@@ -9242,7 +9263,7 @@ function exportLaporanBulananPDF(data, ownerToken) {
       const bg = c.backupKode && c.statusKode !== "T" ? " style='background:#faf5ff;'" : "";
       html += "<td" + bg + ">" + escapeHtmlBasic(val) + "</td>";
     });
-    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + (p.ringkasan.backup || 0) + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
+    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + (p.ringkasan.backup || 0) + "</td><td rowspan='2' style='text-align:right;font-weight:bold;color:#6b21a8;'>" + Number(p.ringkasan.totalUnitHonor || 0).toFixed(2) + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
     html += "<tr><td>Pulang</td>";
     p.cells.forEach(function(c) {
       html += "<td>" + escapeHtmlBasic(c.jamPulang) + "</td>";
@@ -9266,6 +9287,78 @@ function exportLaporanBulananPDF(data, ownerToken) {
     html: html,
     generatedAt: generatedAt,
     generatedBy: auth.ownerName || "Owner",
+    backendVersion: BACKEND_VERSION
+  };
+}
+
+function exportPayrollBackup(data, ownerToken) {
+  const auth = checkOwnerToken(ownerToken);
+  if (!auth.ok) {
+    return { status: "error", authRequired: true, message: auth.message, backendVersion: BACKEND_VERSION };
+  }
+
+  const bt = parseBulanTahunParams(data || {});
+  if (bt.bulan < 1 || bt.bulan > 12 || bt.tahun < 2000 || bt.tahun > 2100) {
+    return { status: "error", message: "Parameter bulan (1-12) dan tahun tidak valid.", backendVersion: BACKEND_VERSION };
+  }
+
+  const ss = getSpreadsheet();
+  const filterOutlet = data && data.outlet ? String(data.outlet).trim() : "";
+  const filterPosisi = data && data.posisi ? String(data.posisi).trim() : "";
+  const matrix = computeMatrixForEmployees(ss, bt.bulan, bt.tahun, filterOutlet, filterPosisi);
+
+  const payrollList = [];
+  let totalUnitHonorAll = 0;
+
+  (matrix.pegawai || []).forEach(function(p) {
+    const totalHonor = Number((p.ringkasan && p.ringkasan.totalUnitHonor) || 0);
+    if (totalHonor <= 0) return;
+
+    const detailHarian = [];
+    (p.cells || []).forEach(function(c) {
+      const uh = Number(c.unitHonor || 0);
+      if (c.backupKode === "BKP" && uh > 0) {
+        detailHarian.push({
+          tanggal: c.tanggalDmy,
+          outletTugas: c.outletTugas || p.outlet || "-",
+          unitHonor: Number(uh.toFixed(2)),
+          divider: c.backupDivider || 1,
+          label: c.backupLabel || "BKP I"
+        });
+      }
+    });
+
+    if (detailHarian.length === 0) return;
+    const roundedEmpTotal = Number(totalHonor.toFixed(2));
+    totalUnitHonorAll = Number((totalUnitHonorAll + roundedEmpTotal).toFixed(2));
+
+    payrollList.push({
+      idPegawai: p.idPegawai || "",
+      nama: p.nama,
+      posisi: p.posisi,
+      outletAsal: p.outlet,
+      totalHariBackup: detailHarian.length,
+      totalUnitHonor: roundedEmpTotal,
+      detailHarian: detailHarian
+    });
+  });
+
+  logAudit("exportPayrollBackup", auth.ownerName || "Owner", "", "", "SUCCESS", {
+    bulan: bt.bulan,
+    tahun: bt.tahun,
+    outlet: filterOutlet || "ALL",
+    posisi: filterPosisi || "ALL",
+    employeeCount: payrollList.length,
+    grandTotalUnitHonor: totalUnitHonorAll
+  });
+
+  return {
+    status: "success",
+    data: payrollList,
+    periodeLabel: matrix.periodeLabel,
+    bulan: bt.bulan,
+    tahun: bt.tahun,
+    grandTotalUnitHonor: totalUnitHonorAll,
     backendVersion: BACKEND_VERSION
   };
 }
