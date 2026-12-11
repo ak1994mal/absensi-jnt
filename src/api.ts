@@ -685,7 +685,7 @@ export async function updateAbsensiMatriks(params: {
   idPegawai?: string;
   nama: string;
   tanggal: string;
-  field: 'masuk' | 'pulang' | 'status' | 'posisi';
+  field: 'masuk' | 'pulang' | 'status' | 'posisi' | 'clear_backup';
   value: string;
   alasan?: string;
   confirmRecalculate?: boolean;

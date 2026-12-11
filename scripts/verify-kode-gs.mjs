@@ -2176,11 +2176,11 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(sariRow.cells[7].statusKode, 'T');
   assert.equal(sariRow.cells[7].menitTelat, 15);
   assert.equal(sariRow.cells[7].backupKode, 'BKP');
-  assert.equal(sariRow.cells[7].backupLabel, 'BKP I');
+  assert.equal(sariRow.cells[7].backupLabel, 'BKP');
   assert.equal(sariRow.cells[7].unitHonor, 1);
   assert.equal(sariRow.cells[7].jenisPenugasan, 'BACKUP');
   assert.equal(sariRow.cells[7].posisiTugas, 'Admin');
-  assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*Admin Backup I.*BACKUP Admin/);
+  assert.match(sariRow.cells[7].statusDetail, /TELAT 15m.*Admin Backup \(BACKUP Admin\)/);
   assert.equal(sariRow.ringkasan.backup, 1);
   assert.equal(sariRow.ringkasan.totalUnitHonor, 1);
 
@@ -2197,7 +2197,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(bkpPdf.status, 'success');
   assert.match(bkpPdf.html, /<th[^>]*>BKP<\/th>/);
   assert.match(bkpPdf.html, /<th[^>]*>Honor<\/th>/);
-  assert.match(bkpPdf.html, /\[BKP I\]/);
+  assert.match(bkpPdf.html, /\[BKP\]/);
   assert.match(bkpPdf.html, /\[ROT\]/);
 
   // PB-1 (in MX env): exportPayrollBackup excludes ROT-only employees (Ratu Devi) and keeps BKP earners (Sari Magang)
@@ -2582,7 +2582,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(matDay10.data.grandTotal.backup, 0);
   assert.equal(matDay10.data.grandTotal.totalUnitHonor, 0);
 
-  // SB-2 (Scenario B - Admin Absen SAKIT, 1 Backup -> BKP I, unitHonor = 1.00):
+  // SB-2 (Scenario B - Admin Absen SAKIT, 1 Backup -> plain 'BKP' without Roman numeral, unitHonor = 1.00):
   assert.equal(sbEnv.ctx.saveKetidakhadiran({
     idPegawai: 'EMP701', nama: 'Admin A', outlet: outletX, tanggal: '2026-12-11', status: 'SAKIT', alasan: 'Demam'
   }, sbOwnTok1).status, 'success');
@@ -2594,10 +2594,10 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   const matDay11 = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok2);
   const rowB11 = matDay11.data.pegawai.find((p) => p.nama === 'Magang B');
   assert.equal(rowB11.cells[10].backupKode, 'BKP');
-  assert.equal(rowB11.cells[10].backupLabel, 'BKP I');
+  assert.equal(rowB11.cells[10].backupLabel, 'BKP');
   assert.equal(rowB11.cells[10].unitHonor, 1);
   assert.equal(rowB11.cells[10].backupDivider, 1);
-  assert.match(rowB11.cells[10].statusDetail, /Admin Backup I.*@ YZ_ MDP PASIR JAHA BALARAJA.*Unit Honor: 1\.00/);
+  assert.match(rowB11.cells[10].statusDetail, /Admin Backup \(.*@ YZ_ MDP PASIR JAHA BALARAJA.*Unit Honor: 1\.00/);
 
   // SB-3 (Scenario C - Admin Absen, 3 Backups sorted by arrival time & filtered view consistency, unitHonor = 0.33 each):
   // Day 12: Admin A absent (ALPA); Magang D checks in 08:30, Magang B checks in 08:00, Magang C checks in 08:15
@@ -2678,7 +2678,7 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.deepEqual(
     JSON.parse(JSON.stringify(pB.detailHarian.map((d) => ({ t: d.tanggal, u: d.unitHonor, l: d.label })))),
     [
-      { t: '11/12/2026', u: 1, l: 'BKP I' },
+      { t: '11/12/2026', u: 1, l: 'BKP' },
       { t: '12/12/2026', u: 0.33, l: 'BKP I' },
       { t: '13/12/2026', u: 0.5, l: 'BKP I' }
     ]
@@ -2687,9 +2687,38 @@ function createNormalizedDescriptor(seedVal, deltaOnFirst = 0) {
   assert.equal(pC.totalUnitHonor, 0.83);
   assert.equal(pD.totalHariBackup, 1);
   assert.equal(pD.totalUnitHonor, 0.33);
+
+  // SB-5: clear_backup removes BKP cleanly (MATRIKS_BKP_REMOVED), drops remaining backup from BKP II -> plain BKP (1.00),
+  // and re-assigning position to Admin (Backup) automatically restores BKP I & BKP II
+  const clearBkpRes = sbEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP702', nama: 'Magang B', tanggal: '13/12/2026', field: 'clear_backup', value: '', alasan: 'Batal backup'
+  }, sbOwnTok7);
+  assert.equal(clearBkpRes.status, 'success', clearBkpRes.message);
+  assert.equal(clearBkpRes.data.cell.backupKode, '');
+  assert.equal(clearBkpRes.data.cell.backupLabel, '');
+  assert.equal(clearBkpRes.data.cell.unitHonor, 0);
+  assert.equal(clearBkpRes.data.cell.jamMasuk, '08:05');
+
+  const matAfterClear = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok7);
+  const cAfterClear = matAfterClear.data.pegawai.find((p) => p.nama === 'Magang C');
+  assert.equal(cAfterClear.cells[12].backupKode, 'BKP');
+  assert.equal(cAfterClear.cells[12].backupLabel, 'BKP', 'Remaining single backup must drop Roman numeral to plain BKP');
+  assert.equal(cAfterClear.cells[12].unitHonor, 1);
+
+  const reAddRes = sbEnv.ctx.updateAbsensiMatriks({
+    idPegawai: 'EMP702', nama: 'Magang B', tanggal: '13/12/2026', field: 'posisi', value: 'Admin (Backup)'
+  }, sbOwnTok7);
+  assert.equal(reAddRes.status, 'success', reAddRes.message);
+  const matAfterReAdd = sbEnv.ctx.getLaporanBulananMatriks({ bulan: 12, tahun: 2026 }, sbOwnTok7);
+  const bReAdded = matAfterReAdd.data.pegawai.find((p) => p.nama === 'Magang B');
+  const cReAdded = matAfterReAdd.data.pegawai.find((p) => p.nama === 'Magang C');
+  assert.equal(bReAdded.cells[12].backupLabel, 'BKP I');
+  assert.equal(cReAdded.cells[12].backupLabel, 'BKP II');
+  assert.equal(bReAdded.cells[12].unitHonor, 0.5);
+  assert.equal(cReAdded.cells[12].unitHonor, 0.5);
 }
 
-console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI + 4 SMART BACKUP + 2 PAYROLL TESTS (117 TOTAL) PASSED SUCCESSFULLY');
+console.log('ALL 16 EXISTING + 18 PHASE A + 14 PHASE B + 15 LAYERED SECURITY + 17 HYBRID BIOMETRIC + 6 PHONE AUTH + 5 ARRIVAL DETAIL + 13 MATRIX + 4 FEISHU + 3 KEHADIRAN/KOREKSI + 5 SMART BACKUP + 2 PAYROLL TESTS (118 TOTAL) PASSED SUCCESSFULLY');
 
 
 

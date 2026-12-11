@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.13.1` (Pintasan Cepat `+BKP` & Lencana Klik di Sel Tanggal Tabel Analisa) |
+| **Versi Saat Ini** | `v2.13.2` (Hapus Label `BKP` & Penomoran Romawi Otomatis saat ≥2 Backup) |
 | **Terakhir Diperbarui** | 11 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 117/117) |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 118/118) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.13.2] — 11 Desember 2026
+- **FEATURE & UX — Penghapusan Label `BKP` & Romawi Otomatis Hanya Saat ≥2 Backup (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
+  - **Endpoint Hapus Label Backup (`updateAbsensiMatriks(..., field: "clear_backup")`):** Mengembalikan posisi presensi ke posisi permanen pegawai, menandai snapshot `NORMAL` dengan sumber `MATRIKS_BKP_REMOVED` agar deteksi lintas posisi/outlet maupun jadwal tidak melabeli ulang `BKP` secara otomatis, serta menjaga jam datang, pulang, dan status keterlambatan aktual tetap utuh.
+  - **Kontrol Hapus Ganda di UI:** Menambahkan tombol cepat `×` menempel langsung di samping lencana `BKP` pada sel tanggal dan tombol **Hapus Label BKP** di dalam modal *Ubah Penugasan Posisi*, dengan penyegaran matriks otomatis agar peringkat dan unit honor rekan satu outlet ikut diperbarui.
+  - **Penomoran Romawi Otomatis (`≥2 Backup`):** Satu pegawai backup di satu `outlet|tanggal` tampil sebagai `BKP` polos; angka Romawi (`BKP I`, `BKP II`, `BKP III`, dst.) otomatis muncul apabila terdapat minimal 2 backup pada outlet dan tanggal yang sama, konsisten di tabel, tooltip, Excel, PDF cetak, dan ekspor CSV Payroll.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 118/118 skenario lolos (termasuk `SB-5` transisi hapus `BKP` & pengaktifan ulang Romawi otomatis) dan sinkronisasi 100% `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.13.1] — 11 Desember 2026
 - **UX — Pintasan Cepat `+BKP` Langsung di Sel Tanggal Tabel Analisa (`src/components/TabelAnalisaKehadiran.tsx`):**

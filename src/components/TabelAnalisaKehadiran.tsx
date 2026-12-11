@@ -189,14 +189,17 @@ export default function TabelAnalisaKehadiran({
     return Array.from(set).sort();
   }, [availablePositions, matrixData?.filterOptions?.positions]);
 
-  const fetchMatrix = useCallback(async () => {
+  const fetchMatrix = useCallback(async (silent = false) => {
     if (!gasUrlConfigured) {
       setErrorMsg('URL Google Apps Script belum terkonfigurasi.');
       return;
     }
+    const isSilent = silent === true;
     const seq = ++fetchSeqRef.current;
-    setLoading(true);
-    setErrorMsg('');
+    if (!isSilent) {
+      setLoading(true);
+      setErrorMsg('');
+    }
     try {
       const res = await getLaporanBulananMatriks({
         bulan,
@@ -212,14 +215,16 @@ export default function TabelAnalisaKehadiran({
       }
       if (res?.status === 'success' && res?.data) {
         setMatrixData(res.data);
-      } else {
+      } else if (!isSilent) {
         setErrorMsg(res?.message || 'Gagal memuat tabel analisa kehadiran.');
       }
     } catch (err: any) {
       if (seq !== fetchSeqRef.current) return;
-      setErrorMsg(err?.message || 'Koneksi gagal saat memuat matriks kehadiran.');
+      if (!isSilent) {
+        setErrorMsg(err?.message || 'Koneksi gagal saat memuat matriks kehadiran.');
+      }
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (seq === fetchSeqRef.current && !isSilent) {
         setLoading(false);
       }
     }
@@ -539,14 +544,13 @@ export default function TabelAnalisaKehadiran({
               grandTotal: latestGrand || cur.grandTotal
             };
           });
-        } else {
-          await fetchMatrix();
         }
+        await fetchMatrix(true);
         onDataMutated?.();
         toast.success(`Posisi berhasil diubah menjadi ${newPosisi} (${updatedCount} hari hadir).`);
         setPositionModal(null);
       } catch (err: any) {
-        if (updatedCount > 0) await fetchMatrix();
+        if (updatedCount > 0) await fetchMatrix(true);
         toast.error(err?.message || 'Koneksi gagal saat memperbarui posisi.');
         setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
       } finally {
@@ -604,15 +608,79 @@ export default function TabelAnalisaKehadiran({
             grandTotal: returnedGrand || cur.grandTotal
           };
         });
-      } else {
-        await fetchMatrix();
       }
+      await fetchMatrix(true);
       onDataMutated?.();
       toast.success(`Posisi berhasil diubah menjadi ${newPosisi} (${targetDmy}).`);
       setPositionModal(null);
     } catch (err: any) {
       toast.error(err?.message || 'Koneksi gagal saat mengubah posisi.');
       setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+    } finally {
+      setSavingCount((c) => Math.max(0, c - 1));
+    }
+  };
+
+  const handleClearBackup = async (
+    emp: MatrixPegawaiRow,
+    targetDmy: string,
+    alasan?: string,
+    closeModalOnSuccess = false
+  ) => {
+    if (!targetDmy) return;
+    if (closeModalOnSuccess) {
+      setPositionModal((prev) => (prev ? { ...prev, submitting: true, progressText: 'Menghapus label BKP...' } : prev));
+    }
+    setSavingCount((c) => c + 1);
+    try {
+      const res = await updateAbsensiMatriks({
+        idPegawai: emp.idPegawai,
+        nama: emp.nama,
+        tanggal: targetDmy,
+        field: 'clear_backup',
+        value: '',
+        alasan: alasan?.trim() || undefined,
+        filterOutlet,
+        filterPosisi
+      });
+      if (res?.authRequired) {
+        onRequireOwnerReauth();
+        toast.error(res.message || 'Sesi Owner berakhir. Silakan login ulang.');
+        if (closeModalOnSuccess) setPositionModal(null);
+        return;
+      }
+      if (res?.status !== 'success') {
+        toast.error(res?.message || 'Gagal menghapus label BKP.');
+        if (closeModalOnSuccess) {
+          setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+        }
+        return;
+      }
+      const returnedRow = res?.data?.employeeRow as MatrixPegawaiRow | null | undefined;
+      const returnedGrand = res?.data?.grandTotal;
+      if (returnedRow) {
+        setMatrixData((cur) => {
+          if (!cur) return cur;
+          return {
+            ...cur,
+            pegawai: cur.pegawai.map((p) =>
+              p.nama === emp.nama && p.idPegawai === emp.idPegawai ? returnedRow : p
+            ),
+            grandTotal: returnedGrand || cur.grandTotal
+          };
+        });
+      }
+      await fetchMatrix(true);
+      onDataMutated?.();
+      toast.success(`Label BKP untuk ${emp.nama} (${targetDmy}) berhasil dihapus.`);
+      if (closeModalOnSuccess) {
+        setPositionModal(null);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Koneksi gagal saat menghapus label BKP.');
+      if (closeModalOnSuccess) {
+        setPositionModal((prev) => (prev ? { ...prev, submitting: false, progressText: '' } : prev));
+      }
     } finally {
       setSavingCount((c) => Math.max(0, c - 1));
     }
@@ -1296,22 +1364,39 @@ export default function TabelAnalisaKehadiran({
                                   ))}
                                 </select>
                                 {bkpDisplay ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => openPositionModal(emp, cell)}
-                                    title={
-                                      cell.backupKode === 'ROT'
-                                        ? `Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''} • Klik untuk ubah posisi`
-                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''} • Klik untuk ubah posisi`
-                                    }
-                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 cursor-pointer hover:ring-1 hover:ring-purple-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
-                                      cell.backupKode === 'ROT'
-                                        ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
-                                        : 'bg-purple-100 text-purple-800 border-purple-300'
-                                    }`}
-                                  >
-                                    {bkpDisplay}
-                                  </button>
+                                  cell.backupKode === 'BKP' ? (
+                                    <span className="no-print inline-flex items-center shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => openPositionModal(emp, cell)}
+                                        title={`Admin Backup (${bkpDisplay})${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''} • Klik untuk ubah posisi`}
+                                        className="text-[8px] font-bold px-1 py-0 rounded-l border leading-tight whitespace-nowrap shrink-0 cursor-pointer bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                                      >
+                                        {bkpDisplay}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleClearBackup(emp, cell.tanggalDmy);
+                                        }}
+                                        aria-label={`Hapus label ${bkpDisplay} ${emp.nama} tanggal ${cell.tanggalDmy}`}
+                                        title={`Hapus label ${bkpDisplay} pada ${cell.tanggalDmy}`}
+                                        className="text-[8px] font-bold px-1 py-0 rounded-r border border-l-0 border-purple-300 bg-purple-100/90 text-purple-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer leading-tight whitespace-nowrap shrink-0"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPositionModal(emp, cell)}
+                                      title={`Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''} • Klik untuk ubah posisi`}
+                                      className="no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 cursor-pointer bg-indigo-100 text-indigo-800 border-indigo-300 hover:ring-1 hover:ring-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                                    >
+                                      {bkpDisplay}
+                                    </button>
+                                  )
                                 ) : (
                                   cell.jamMasuk !== '-' &&
                                   (cell.statusKode === 'H' || cell.statusKode === 'T') && (
@@ -1501,7 +1586,7 @@ export default function TabelAnalisaKehadiran({
                   Total Keseluruhan ({matrixData.pegawai.length} Pegawai)
                 </td>
                 <td colSpan={matrixData.jumlahHari} className="border border-slate-200 bg-slate-50 px-2 py-2 text-center text-[11px] text-slate-500 font-normal">
-                  Klik jam Masuk / Pulang, ubah kode status, atau klik +BKP pada sel hadir untuk edit langsung
+                  Klik jam Masuk / Pulang, ubah kode status, klik +BKP untuk tambah, atau klik × pada BKP untuk hapus
                 </td>
                 <td className="border border-slate-200 border-l-2 border-l-slate-300 px-1.5 py-2 text-center font-mono tabular-nums text-emerald-700">
                   {matrixData.grandTotal.hadir}
@@ -1564,7 +1649,7 @@ export default function TabelAnalisaKehadiran({
           <span className="px-1.5 py-0.5 rounded border bg-slate-200 text-slate-700 border-slate-300 font-bold text-[10px]">LIB</span> Libur
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px] whitespace-nowrap">BKP I / II / III</span> Admin Backup berjenjang sesuai jam datang (hanya aktif jika Admin Asli tidak hadir)
+          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px] whitespace-nowrap">BKP / BKP I / II</span> Admin Backup (otomatis berromawi sesuai jam datang jika ≥2 backup; hanya aktif jika Admin Asli tidak hadir)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (jika Admin Asli outlet tujuan tidak hadir)
@@ -1859,26 +1944,47 @@ export default function TabelAnalisaKehadiran({
                     </div>
                   )}
 
-                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      disabled={positionModal.submitting}
-                      onClick={() => setPositionModal(null)}
-                      className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        positionModal.submitting ||
-                        (positionModal.applyWholeMonth ? attendedCells.length === 0 : !hasAttendanceOnDate)
-                      }
-                      onClick={handleSubmitPositionOverride}
-                      className="min-h-[40px] px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-xs font-bold text-white cursor-pointer disabled:opacity-40"
-                    >
-                      {positionModal.submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <div>
+                      {hasAttendanceOnDate && matchedCell?.backupKode === 'BKP' && !positionModal.applyWholeMonth && (
+                        <button
+                          type="button"
+                          disabled={positionModal.submitting}
+                          onClick={() =>
+                            handleClearBackup(
+                              positionModal.emp,
+                              targetDmy,
+                              positionModal.alasan,
+                              true
+                            )
+                          }
+                          className="min-h-[40px] px-3 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-bold text-red-700 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                        >
+                          Hapus Label BKP
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        disabled={positionModal.submitting}
+                        onClick={() => setPositionModal(null)}
+                        className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          positionModal.submitting ||
+                          (positionModal.applyWholeMonth ? attendedCells.length === 0 : !hasAttendanceOnDate)
+                        }
+                        onClick={handleSubmitPositionOverride}
+                        className="min-h-[40px] px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-800 text-xs font-bold text-white cursor-pointer disabled:opacity-40"
+                      >
+                        {positionModal.submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

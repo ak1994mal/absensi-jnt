@@ -8329,7 +8329,8 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
   }
 
   // 2. Fallback ke JadwalHarian aktif jika SnapshotAbsensi kosong atau NORMAL (kecuali override eksplisit via Tabel Analisa)
-  const hasExplicitMatrixOverride = !!(snap && snap.sumberJadwal === "MATRIKS_POSISI_OVERRIDE");
+  const hasExplicitBkpRemoved = !!(snap && snap.sumberJadwal === "MATRIKS_BKP_REMOVED");
+  const hasExplicitMatrixOverride = !!(snap && (snap.sumberJadwal === "MATRIKS_POSISI_OVERRIDE" || snap.sumberJadwal === "MATRIKS_BKP_REMOVED"));
   if ((!jenisPenugasan || jenisPenugasan === "NORMAL") && !hasExplicitMatrixOverride) {
     const jadwals = (lookup.jadwalByDateAndName && lookup.jadwalByDateAndName[dateNameKey]) || [];
     if (jadwals.length > 0) {
@@ -8358,7 +8359,8 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
   }
 
   // 4. Deteksi lintas posisi / lintas outlet (mis. Magang atau Admin outlet lain mem-backup)
-  if (!jenisPenugasan || jenisPenugasan === "NORMAL") {
+  // Lewati deteksi otomatis jika Owner secara eksplisit menghapus label BKP untuk sel tanggal ini
+  if ((!jenisPenugasan || jenisPenugasan === "NORMAL") && !hasExplicitBkpRemoved) {
     const posDiff = empPosisiDefault && empPosisiDefault !== "-" && pres.posisi && pres.posisi !== "-" &&
       normalizeTextKey(pres.posisi) !== normalizeTextKey(empPosisiDefault);
     const outDiff = empOutletDefault && empOutletDefault !== "-" && pres.outlet && pres.outlet !== "-" &&
@@ -8368,6 +8370,8 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
     } else {
       jenisPenugasan = "NORMAL";
     }
+  } else if (!jenisPenugasan) {
+    jenisPenugasan = "NORMAL";
   }
 
   let backupKode = "";
@@ -8568,13 +8572,14 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       return a.empKey < b.empKey ? -1 : (a.empKey > b.empKey ? 1 : 0);
     });
     const groupSize = list.length || 1;
+    const isMultiBackup = groupSize >= 2;
     const unitHonor = Number((1 / groupSize).toFixed(2));
     for (let i = 0; i < list.length; i++) {
-      const roman = toRomanNumeral(i + 1);
+      const roman = isMultiBackup ? toRomanNumeral(i + 1) : "";
       bkpRankByEmpDate[list[i].empDateKey] = {
         order: i + 1,
         roman: roman,
-        label: "BKP " + roman,
+        label: isMultiBackup ? ("BKP " + roman) : "BKP",
         unitHonor: unitHonor,
         divider: groupSize
       };
@@ -8654,7 +8659,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         const assignInfo = resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres, hasRealAdmin);
         const bkpRank = assignInfo.backupKode === "BKP" ? bkpRankByEmpDate[key] : null;
         const backupLabel = assignInfo.backupKode === "BKP"
-          ? (bkpRank ? bkpRank.label : "BKP I")
+          ? (bkpRank ? bkpRank.label : "BKP")
           : (assignInfo.backupKode || "");
         const cellUnitHonor = assignInfo.backupKode === "BKP"
           ? (bkpRank ? bkpRank.unitHonor : 1)
@@ -8680,8 +8685,9 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
 
         const outletSuffix = (assignInfo.outletTugas && assignInfo.outletTugas !== "-") ? (" @ " + assignInfo.outletTugas) : "";
         const honorSuffix = cellUnitHonor > 0 ? (" • Unit Honor: " + cellUnitHonor.toFixed(2) + " (dibagi " + cellDivider + ")") : "";
+        const bkpRomanSuffix = (bkpRank && bkpRank.roman) ? (" " + bkpRank.roman) : "";
         const fullDetail = assignInfo.backupKode === "BKP"
-          ? (arrivalInfo.statusMasukDetail + " • Admin Backup " + (bkpRank ? bkpRank.roman : "I") + " (" + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + ")" + outletSuffix + honorSuffix)
+          ? (arrivalInfo.statusMasukDetail + " • Admin Backup" + bkpRomanSuffix + " (" + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + ")" + outletSuffix + honorSuffix)
           : (assignInfo.backupKode
               ? (arrivalInfo.statusMasukDetail + " • " + assignInfo.jenisPenugasan + " " + assignInfo.posisiTugas + outletSuffix)
               : arrivalInfo.statusMasukDetail);
@@ -8870,8 +8876,8 @@ function updateAbsensiMatriks(data, ownerToken) {
     }
 
     const field = data && data.field ? String(data.field).trim().toLowerCase() : "";
-    if (["masuk", "pulang", "status", "posisi"].indexOf(field) === -1) {
-      return { status: "error", message: "Field perubahan harus salah satu dari masuk, pulang, status, atau posisi.", backendVersion: BACKEND_VERSION };
+    if (["masuk", "pulang", "status", "posisi", "clear_backup"].indexOf(field) === -1) {
+      return { status: "error", message: "Field perubahan harus salah satu dari masuk, pulang, status, posisi, atau clear_backup.", backendVersion: BACKEND_VERSION };
     }
 
     const ctx = buildAssignmentContext(ss, targetDmy);
@@ -9172,6 +9178,76 @@ function updateAbsensiMatriks(data, ownerToken) {
 
       const posAuditNote = customAlasan || ("Owner mengubah posisi dari " + activePresRow.posisi + " ke " + canonicalPosisi);
       logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, newData, auth.ownerName, "MATRIKS_POSISI_OVERRIDE", posAuditNote);
+    } else if (field === "clear_backup") {
+      if (!activePresRow || !activePresRow.jamDatang || activePresRow.jamDatang === "-") {
+        return {
+          status: "error",
+          message: "Pegawai belum memiliki absensi hadir pada tanggal " + targetDmy + ".",
+          backendVersion: BACKEND_VERSION
+        };
+      }
+
+      const permPosisi = (eff && eff.posisiPermanen && eff.posisiPermanen !== "-")
+        ? eff.posisiPermanen
+        : (activePresRow.posisi || "Admin");
+      const cleanJd = parseSheetTime(activePresRow.jamDatang);
+      const normNama = normalizeTextKey(emp.nama);
+      const normOut = rowOutlet && rowOutlet !== "-" ? normalizeOutletKey(rowOutlet) : "";
+      const snapshotSheet = ensureSnapshotAbsensiSheet(ss);
+      const allSnaps = readAllSnapshotRows(ss);
+      let matchedSnaps = isValidHHMM(cleanJd)
+        ? allSnaps.filter(function(s) {
+            return s.tanggal === targetDmy &&
+              normalizeTextKey(s.nama) === normNama &&
+              (!normOut || normalizeOutletKey(s.outlet) === normOut) &&
+              s.waktuDatang === cleanJd;
+          })
+        : [];
+      if (matchedSnaps.length === 0) {
+        matchedSnaps = allSnaps.filter(function(s) {
+          return s.tanggal === targetDmy &&
+            normalizeTextKey(s.nama) === normNama &&
+            (!normOut || normalizeOutletKey(s.outlet) === normOut);
+        });
+      }
+      if (matchedSnaps.length > 0) {
+        matchedSnaps.forEach(function(sn) {
+          snapshotSheet.getRange(sn.rowIndex, 8).setValue(permPosisi);
+          snapshotSheet.getRange(sn.rowIndex, 11).setValue("NORMAL");
+          snapshotSheet.getRange(sn.rowIndex, 12).setValue("MATRIKS_BKP_REMOVED");
+        });
+      } else {
+        const origTargetIn = (eff && isValidHHMM(eff.jamMasukEfektif)) ? eff.jamMasukEfektif : getJamMasukPosisi(permPosisi);
+        const origTargetOut = (eff && isValidHHMM(eff.jamPulangEfektif)) ? eff.jamPulangEfektif : getJamPulangPosisi(permPosisi);
+        const snapKey = targetDmy + "|" + normNama + "|" + normalizeOutletKey(rowOutlet || "-") + "|" + (isValidHHMM(cleanJd) ? cleanJd : "-");
+        prependDataRow(snapshotSheet, [
+          snapKey, targetDmy, emp.idPegawai || "", emp.nama, (eff && eff.idJadwal) || "", rowOutlet || "-",
+          permPosisi, permPosisi, origTargetIn, origTargetOut,
+          "NORMAL", "MATRIKS_BKP_REMOVED", isValidHHMM(cleanJd) ? cleanJd : "-"
+        ]);
+      }
+
+      const oldData = {
+        tanggal: targetDmy, nama: emp.nama, posisi: activePresRow.posisi, outlet: rowOutlet,
+        jamDatang: activePresRow.jamDatang, jamPulang: activePresRow.jamPulang, totalJam: activePresRow.totalJam,
+        statusMasuk: activePresRow.statusMasuk, statusPulang: activePresRow.statusPulang,
+        keteranganDatang: activePresRow.ketDatang, keteranganPulang: activePresRow.ketPulang,
+        previousEditedBy: activePresRow.editedBy, previousEditedAt: activePresRow.editedAt,
+        previousOriginalSnapshot: activePresRow.originalSnapshot
+      };
+      const newData = {
+        posisi: permPosisi,
+        jamDatang: activePresRow.jamDatang,
+        jamPulang: activePresRow.jamPulang,
+        totalJam: activePresRow.totalJam,
+        statusMasuk: activePresRow.statusMasuk,
+        statusPulang: activePresRow.statusPulang,
+        backupRemoved: true
+      };
+
+      sheetAbs.getRange(activePresRow.rowIndex, 3).setValue(permPosisi);
+      const clearAuditNote = customAlasan || ("Owner menghapus label BKP (posisi dikembalikan ke " + permPosisi + ")");
+      logAuditTrail(sheetAbs, activePresRow.rowIndex, oldData, newData, auth.ownerName, "MATRIKS_BKP_REMOVED", clearAuditNote);
     }
 
     const tglParts = targetDmy.split("/");
@@ -9188,7 +9264,7 @@ function updateAbsensiMatriks(data, ownerToken) {
 
     const auditSummary = field === "posisi"
       ? ("Owner mengubah posisi dari " + (activePresRow ? activePresRow.posisi : "-") + " ke " + String(data.value || "-"))
-      : "";
+      : (field === "clear_backup" ? ("Owner menghapus label BKP untuk " + emp.nama + " (" + targetDmy + ")") : "");
     logAudit("updateAbsensiMatriks", auth.ownerName || "Owner", "", "", "SUCCESS", {
       nama: emp.nama,
       tanggal: targetDmy,
@@ -9323,7 +9399,7 @@ function exportPayrollBackup(data, ownerToken) {
           outletTugas: c.outletTugas || p.outlet || "-",
           unitHonor: Number(uh.toFixed(2)),
           divider: c.backupDivider || 1,
-          label: c.backupLabel || "BKP I"
+          label: c.backupLabel || "BKP"
         });
       }
     });
