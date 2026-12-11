@@ -9,8 +9,8 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.13.0` (Unit Honor Backup 1/n, Kolom Honor & Ekspor Payroll Backup CSV) |
-| **Terakhir Diperbarui** | 10 Desember 2026 |
+| **Versi Saat Ini** | `v2.13.1` (Pintasan Cepat `+BKP` & Lencana Klik di Sel Tanggal Tabel Analisa) |
+| **Terakhir Diperbarui** | 11 Desember 2026 |
 | **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 117/117) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
@@ -134,6 +134,11 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.13.1] — 11 Desember 2026
+- **UX — Pintasan Cepat `+BKP` Langsung di Sel Tanggal Tabel Analisa (`src/components/TabelAnalisaKehadiran.tsx`):**
+  - Menambahkan tombol cepat `+BKP` pada sel tanggal yang sudah hadir (`H` / `T`, tampil saat *hover*/fokus di desktop dan ringkas di sentuh) serta menjadikan lencana `BKP I/II/III` dan `ROT` aktif dapat diklik langsung.
+  - Membuka modal **Ubah Penugasan Posisi** dengan `Tanggal Penugasan` otomatis terisi sesuai tanggal sel yang diklik dan `Posisi Baru` diprapilih ke `Admin (Backup)` / `Admin` (atau dikembalikan ke posisi asli jika sel sudah berstatus `BKP`/`ROT`), tetap mengikuti aturan eksklusivitas Admin Asli dan hitung unit honor `1/n`.
 
 ### [v2.13.0] — 10 Desember 2026
 - **FEATURE — Unit Honor Backup (`1/n`), Kolom Honor & Ekspor Payroll CSV (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**

@@ -418,7 +418,7 @@ export default function TabelAnalisaKehadiran({
     return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
   };
 
-  const openPositionModal = (emp: MatrixPegawaiRow) => {
+  const openPositionModal = (emp: MatrixPegawaiRow, targetCell?: MatrixCellItem) => {
     const attended = emp.cells.filter(
       (c) => c.jamMasuk !== '-' && (c.statusKode === 'H' || c.statusKode === 'T')
     );
@@ -427,8 +427,11 @@ export default function TabelAnalisaKehadiran({
     const mm = String(bulan).padStart(2, '0');
     const monthPrefix = `${tahun}-${mm}-`;
 
+    const targetCellYmd = targetCell ? toYmdFromDmy(targetCell.tanggalDmy) : '';
     let defaultYmd = `${monthPrefix}01`;
-    if (hoveredTanggalYmd && hoveredTanggalYmd.startsWith(monthPrefix)) {
+    if (targetCellYmd) {
+      defaultYmd = targetCellYmd;
+    } else if (hoveredTanggalYmd && hoveredTanggalYmd.startsWith(monthPrefix)) {
       defaultYmd = hoveredTanggalYmd;
     } else if (todayYmd.startsWith(monthPrefix)) {
       defaultYmd = todayYmd;
@@ -436,12 +439,29 @@ export default function TabelAnalisaKehadiran({
       defaultYmd = toYmdFromDmy(attended[attended.length - 1].tanggalDmy) || defaultYmd;
     }
 
+    const findMergedPos = (candidates: string[]) => {
+      for (const cand of candidates) {
+        const hit = mergedPositions.find((p) => p.toLowerCase().trim() === cand);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const isAlreadyMarkedBackup =
+      targetCell?.backupKode === 'BKP' || targetCell?.backupKode === 'ROT';
     const alternatePos = mergedPositions.find(
       (p) => p.toLowerCase().trim() !== emp.posisi.toLowerCase().trim()
     );
+    const preferredBackupPos =
+      emp.posisi.toLowerCase().trim() === 'admin (backup)'
+        ? findMergedPos(['admin'])
+        : findMergedPos(['admin (backup)', 'admin']);
+    const defaultNewPosisi = isAlreadyMarkedBackup
+      ? findMergedPos([emp.posisi.toLowerCase().trim()]) || emp.posisi
+      : preferredBackupPos || alternatePos || emp.posisi || mergedPositions[0] || 'Admin';
+
     setPositionModal({
       emp,
-      newPosisi: alternatePos || emp.posisi || mergedPositions[0] || 'Admin',
+      newPosisi: defaultNewPosisi,
       tanggalYmd: defaultYmd,
       applyWholeMonth: false,
       alasan: '',
@@ -1254,10 +1274,10 @@ export default function TabelAnalisaKehadiran({
                               if (ymd) setHoveredTanggalYmd(ymd);
                             }}
                             title={cellTooltip}
-                            className={`border border-slate-200 px-1 py-0.5 text-center h-[38px] align-middle ${cellBg}`}
+                            className={`group/cell border border-slate-200 px-1 py-0.5 text-center h-[38px] align-middle ${cellBg}`}
                           >
                             <div className="flex flex-col items-center justify-center gap-0.5 leading-tight">
-                              {/* Status selector + optional BKP I/II/III or ROT marker */}
+                              {/* Status selector + optional BKP I/II/III, ROT, or quick +BKP action */}
                               <div className="flex items-center justify-center gap-0.5">
                                 <select
                                   aria-label={`Status ${emp.nama} tanggal ${cell.day}`}
@@ -1275,21 +1295,36 @@ export default function TabelAnalisaKehadiran({
                                     </option>
                                   ))}
                                 </select>
-                                {bkpDisplay && (
-                                  <span
+                                {bkpDisplay ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPositionModal(emp, cell)}
                                     title={
                                       cell.backupKode === 'ROT'
-                                        ? `Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
-                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''}`
+                                        ? `Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''} • Klik untuk ubah posisi`
+                                        : `Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''} • Klik untuk ubah posisi`
                                     }
-                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 ${
+                                    className={`no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 cursor-pointer hover:ring-1 hover:ring-purple-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                                       cell.backupKode === 'ROT'
                                         ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
                                         : 'bg-purple-100 text-purple-800 border-purple-300'
                                     }`}
                                   >
                                     {bkpDisplay}
-                                  </span>
+                                  </button>
+                                ) : (
+                                  cell.jamMasuk !== '-' &&
+                                  (cell.statusKode === 'H' || cell.statusKode === 'T') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPositionModal(emp, cell)}
+                                      aria-label={`Jadikan ${emp.nama} Backup (BKP) pada ${cell.tanggalDmy}`}
+                                      title={`Jadikan Backup (BKP) pada ${cell.tanggalDmy}`}
+                                      className="no-print text-[8px] font-bold px-1 py-0 rounded border border-dashed border-purple-300 text-purple-700 bg-purple-50/80 hover:bg-purple-100 hover:border-purple-400 transition-opacity opacity-75 sm:opacity-0 sm:group-hover/cell:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-purple-500 cursor-pointer leading-tight whitespace-nowrap shrink-0"
+                                    >
+                                      +BKP
+                                    </button>
+                                  )
                                 )}
                               </div>
                               <span className="print-only text-[7px] font-bold">
@@ -1466,7 +1501,7 @@ export default function TabelAnalisaKehadiran({
                   Total Keseluruhan ({matrixData.pegawai.length} Pegawai)
                 </td>
                 <td colSpan={matrixData.jumlahHari} className="border border-slate-200 bg-slate-50 px-2 py-2 text-center text-[11px] text-slate-500 font-normal">
-                  Klik jam Masuk / Pulang atau ubah kode status sel untuk edit langsung
+                  Klik jam Masuk / Pulang, ubah kode status, atau klik +BKP pada sel hadir untuk edit langsung
                 </td>
                 <td className="border border-slate-200 border-l-2 border-l-slate-300 px-1.5 py-2 text-center font-mono tabular-nums text-emerald-700">
                   {matrixData.grandTotal.hadir}
@@ -1747,6 +1782,10 @@ export default function TabelAnalisaKehadiran({
                         </option>
                       ))}
                     </select>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Pilih <span className="font-semibold text-purple-800">Admin (Backup)</span> atau{' '}
+                      <span className="font-semibold text-purple-800">Admin</span> agar tanggal terpilih bertanda BKP (selama Admin Asli tidak hadir).
+                    </p>
                   </div>
 
                   <div>
