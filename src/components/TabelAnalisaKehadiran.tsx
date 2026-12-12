@@ -104,6 +104,49 @@ function formatStatusChipText(cell: MatrixCellItem): string {
   return cell.statusKode;
 }
 
+const OUTLET_COLOR_PALETTES = [
+  {
+    badge: 'bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200/80 focus-visible:ring-purple-500',
+    clear: 'border-purple-300 bg-purple-100/90 text-purple-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-purple-50 text-purple-800 border-purple-200'
+  },
+  {
+    badge: 'bg-indigo-100 text-indigo-800 border-indigo-300 hover:bg-indigo-200/80 focus-visible:ring-indigo-500',
+    clear: 'border-indigo-300 bg-indigo-100/90 text-indigo-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-indigo-50 text-indigo-800 border-indigo-200'
+  },
+  {
+    badge: 'bg-pink-100 text-pink-800 border-pink-300 hover:bg-pink-200/80 focus-visible:ring-pink-500',
+    clear: 'border-pink-300 bg-pink-100/90 text-pink-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-pink-50 text-pink-800 border-pink-200'
+  },
+  {
+    badge: 'bg-sky-100 text-sky-800 border-sky-300 hover:bg-sky-200/80 focus-visible:ring-sky-500',
+    clear: 'border-sky-300 bg-sky-100/90 text-sky-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-sky-50 text-sky-800 border-sky-200'
+  },
+  {
+    badge: 'bg-teal-100 text-teal-800 border-teal-300 hover:bg-teal-200/80 focus-visible:ring-teal-500',
+    clear: 'border-teal-300 bg-teal-100/90 text-teal-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-teal-50 text-teal-800 border-teal-200'
+  },
+  {
+    badge: 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200/80 focus-visible:ring-amber-500',
+    clear: 'border-amber-300 bg-amber-100/90 text-amber-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:ring-red-500',
+    chip: 'bg-amber-50 text-amber-800 border-amber-200'
+  }
+] as const;
+
+function getOutletBadgePalette(outletKode?: string) {
+  const clean = String(outletKode || '').trim().toUpperCase();
+  if (!clean) return OUTLET_COLOR_PALETTES[0];
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return OUTLET_COLOR_PALETTES[hash % OUTLET_COLOR_PALETTES.length];
+}
+
 export default function TabelAnalisaKehadiran({
   gasUrlConfigured,
   defaultMonthStr,
@@ -799,8 +842,8 @@ export default function TabelAnalisaKehadiran({
     const titleRow = [`TABEL ANALISA KEHADIRAN PEGAWAI — ${periodLabel.toUpperCase()}`];
     const metaRow = [`Outlet: ${outletLabel} | Posisi: ${posisiLabel}`];
 
-    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'BKP', 'Honor', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat'];
-    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', '', '', ''];
+    const headerRow1 = ['No.', 'Nama Pegawai', 'Posisi (Default)', 'Baris', ...days.map((d) => String(d.day)), 'H', 'T', 'S', 'I', 'A', 'LIB', 'BKP', 'Honor', 'Total Jam Kerja', 'Total Lembur', 'Total Menit Telat', 'Rincian Backup'];
+    const headerRow2 = ['', '', '', '', ...days.map((d) => d.hariSingkat), '', '', '', '', '', '', '', '', '', '', '', ''];
 
     const aoa: (string | number)[][] = [titleRow, metaRow, [], headerRow1, headerRow2];
     const merges: XLSX.Range[] = [
@@ -813,7 +856,7 @@ export default function TabelAnalisaKehadiran({
       { s: { r: 3, c: 3 }, e: { r: 4, c: 3 } }
     ];
     const summaryStartCol = 4 + days.length;
-    for (let sc = 0; sc < 11; sc++) {
+    for (let sc = 0; sc < 12; sc++) {
       merges.push({ s: { r: 3, c: summaryStartCol + sc }, e: { r: 4, c: summaryStartCol + sc } });
     }
 
@@ -833,6 +876,12 @@ export default function TabelAnalisaKehadiran({
         return c.statusKode;
       });
       const pulangCells = emp.cells.map((c) => c.jamPulang);
+      const rincianStr =
+        Array.isArray(emp.ringkasan.rincianBackup) && emp.ringkasan.rincianBackup.length > 0
+          ? emp.ringkasan.rincianBackup
+              .map((rb) => `${rb.kode}: ${rb.hari}h (${Number(rb.unitHonor ?? 0).toFixed(2)})`)
+              .join(' | ')
+          : '-';
 
       aoa.push([
         idx + 1,
@@ -850,7 +899,8 @@ export default function TabelAnalisaKehadiran({
         Number(Number(emp.ringkasan.totalUnitHonor ?? 0).toFixed(2)),
         emp.ringkasan.totalJamKerja,
         emp.ringkasan.totalLembur,
-        emp.ringkasan.totalMenitTelat
+        emp.ringkasan.totalMenitTelat,
+        rincianStr
       ]);
       aoa.push([
         '',
@@ -858,13 +908,13 @@ export default function TabelAnalisaKehadiran({
         '',
         'Pulang',
         ...pulangCells,
-        '', '', '', '', '', '', '', '', '', '', ''
+        '', '', '', '', '', '', '', '', '', '', '', ''
       ]);
 
       merges.push({ s: { r: rMasuk, c: 0 }, e: { r: rMasuk + 1, c: 0 } });
       merges.push({ s: { r: rMasuk, c: 1 }, e: { r: rMasuk + 1, c: 1 } });
       merges.push({ s: { r: rMasuk, c: 2 }, e: { r: rMasuk + 1, c: 2 } });
-      for (let sc = 0; sc < 11; sc++) {
+      for (let sc = 0; sc < 12; sc++) {
         merges.push({
           s: { r: rMasuk, c: summaryStartCol + sc },
           e: { r: rMasuk + 1, c: summaryStartCol + sc }
@@ -873,6 +923,11 @@ export default function TabelAnalisaKehadiran({
     });
 
     const gt = matrixData.grandTotal;
+    const gtBackupTotal = gt.totalHariBackup ?? gt.backup ?? 0;
+    const gtRincianStr =
+      gtBackupTotal > 0
+        ? `${gtBackupTotal}h (${Number(gt.totalUnitHonor ?? 0).toFixed(2)})`
+        : '-';
     aoa.push([
       'TOTAL',
       `${matrixData.pegawai.length} Pegawai`,
@@ -889,7 +944,8 @@ export default function TabelAnalisaKehadiran({
       Number(Number(gt.totalUnitHonor ?? 0).toFixed(2)),
       gt.totalJamKerja,
       gt.totalLembur,
-      gt.totalMenitTelat
+      gt.totalMenitTelat,
+      gtRincianStr
     ]);
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -910,7 +966,8 @@ export default function TabelAnalisaKehadiran({
       { wch: 8 },
       { wch: 13 },
       { wch: 10 },
-      { wch: 11 }
+      { wch: 11 },
+      { wch: 24 }
     ];
 
     const wb = XLSX.utils.book_new();
@@ -1141,7 +1198,7 @@ export default function TabelAnalisaKehadiran({
                   Tanggal ({matrixData.periodeLabel})
                 </th>
                 <th
-                  colSpan={11}
+                  colSpan={12}
                   className="bg-slate-100 border border-slate-200 border-l-2 border-l-slate-300 px-2 py-1 text-center font-bold tracking-wide uppercase text-[11px]"
                 >
                   Ringkasan
@@ -1234,6 +1291,13 @@ export default function TabelAnalisaKehadiran({
                 >
                   Total Menit Telat
                 </th>
+                <th
+                  rowSpan={2}
+                  title="Rincian hari dan unit honor backup per outlet tujuan"
+                  className="border border-slate-200 bg-purple-50/70 text-purple-900 min-w-[136px] px-2 py-1 text-left font-bold"
+                >
+                  Rincian Backup
+                </th>
               </tr>
 
               {/* Row 3: Indonesian Weekday Initials */}
@@ -1318,21 +1382,46 @@ export default function TabelAnalisaKehadiran({
                         const isEditing = editingKey === editId;
                         const chipLabel = formatStatusChipText(cell);
 
-                        const bkpDisplay = cell.backupLabel || cell.backupKode || '';
+                        const bkpDisplay =
+                          cell.backupLabel ||
+                          (cell.backupKode === 'BKP' && cell.outletKode
+                            ? `${cell.outletKode}-BKP`
+                            : cell.backupKode) ||
+                          '';
+                        const outletPalette = getOutletBadgePalette(cell.outletKode);
                         const unitHonorVal = Number(cell.unitHonor ?? 0);
-                        const honorInfoText =
-                          cell.backupKode === 'BKP' && unitHonorVal > 0
-                            ? `Unit Honor: ${unitHonorVal.toFixed(2)} (dibagi ${cell.backupDivider || 1})`
+                        const dividerVal = cell.backupDivider || 1;
+                        const outletDisplay =
+                          cell.outletTugas && cell.outletTugas !== '-'
+                            ? `${cell.outletTugas}${cell.outletKode ? ` (${cell.outletKode})` : ''}`
+                            : '-';
+                        const bkpRichTooltip =
+                          cell.backupKode === 'BKP'
+                            ? [
+                                `Label: ${bkpDisplay}`,
+                                `Outlet: ${outletDisplay}`,
+                                `Tanggal: ${cell.tanggalDmy}`,
+                                `Jam: ${cell.jamMasuk} – ${cell.jamPulang}`,
+                                `Unit Honor: ${unitHonorVal.toFixed(2)} (${unitHonorVal.toFixed(2)} dibagi ${dividerVal})`,
+                                cell.statusDetail && cell.statusDetail !== '-' ? `Status: ${cell.statusDetail}` : '',
+                                'Klik untuk ubah posisi'
+                              ]
+                                .filter(Boolean)
+                                .join('\n')
+                            : cell.backupKode === 'ROT'
+                            ? [
+                                `Label: ${bkpDisplay} (Rotasi Outlet)`,
+                                `Outlet: ${outletDisplay}`,
+                                `Tanggal: ${cell.tanggalDmy}`,
+                                `Jam: ${cell.jamMasuk} – ${cell.jamPulang}`,
+                                'Klik untuk ubah posisi'
+                              ].join('\n')
                             : '';
-                        const baseTooltip = cell.statusDetail && cell.statusDetail !== '-'
+                        const cellTooltip = bkpRichTooltip
+                          ? bkpRichTooltip
+                          : cell.statusDetail && cell.statusDetail !== '-'
                           ? `${cell.tanggalDmy}: ${cell.statusDetail}`
-                          : (bkpDisplay
-                              ? `${cell.tanggalDmy}: Admin Backup ${bkpDisplay}${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}`
-                              : cell.tanggalDmy);
-                        const cellTooltip =
-                          honorInfoText && !baseTooltip.includes('Unit Honor:')
-                            ? `${baseTooltip} • ${honorInfoText}`
-                            : baseTooltip;
+                          : cell.tanggalDmy;
 
                         return (
                           <td
@@ -1345,7 +1434,7 @@ export default function TabelAnalisaKehadiran({
                             className={`group/cell border border-slate-200 px-1 py-0.5 text-center h-[38px] align-middle ${cellBg}`}
                           >
                             <div className="flex flex-col items-center justify-center gap-0.5 leading-tight">
-                              {/* Status selector + optional BKP I/II/III, ROT, or quick +BKP action */}
+                              {/* Status selector + optional XX-BKP / XX-BKP I/II, ROT, or quick +BKP action */}
                               <div className="flex items-center justify-center gap-0.5">
                                 <select
                                   aria-label={`Status ${emp.nama} tanggal ${cell.day}`}
@@ -1369,8 +1458,8 @@ export default function TabelAnalisaKehadiran({
                                       <button
                                         type="button"
                                         onClick={() => openPositionModal(emp, cell)}
-                                        title={`Admin Backup (${bkpDisplay})${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''}${honorInfoText ? ` • ${honorInfoText}` : ''} • Klik untuk ubah posisi`}
-                                        className="text-[8px] font-bold px-1 py-0 rounded-l border leading-tight whitespace-nowrap shrink-0 cursor-pointer bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                                        title={bkpRichTooltip}
+                                        className={`text-[8px] font-bold px-1 py-0 rounded-l border leading-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${outletPalette.badge}`}
                                       >
                                         {bkpDisplay}
                                       </button>
@@ -1382,7 +1471,7 @@ export default function TabelAnalisaKehadiran({
                                         }}
                                         aria-label={`Hapus label ${bkpDisplay} ${emp.nama} tanggal ${cell.tanggalDmy}`}
                                         title={`Hapus label ${bkpDisplay} pada ${cell.tanggalDmy}`}
-                                        className="text-[8px] font-bold px-1 py-0 rounded-r border border-l-0 border-purple-300 bg-purple-100/90 text-purple-700 hover:bg-red-100 hover:text-red-700 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer leading-tight whitespace-nowrap shrink-0"
+                                        className={`text-[8px] font-bold px-1 py-0 rounded-r border border-l-0 cursor-pointer leading-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 ${outletPalette.clear}`}
                                       >
                                         ×
                                       </button>
@@ -1391,7 +1480,7 @@ export default function TabelAnalisaKehadiran({
                                     <button
                                       type="button"
                                       onClick={() => openPositionModal(emp, cell)}
-                                      title={`Rotasi Outlet${cell.outletTugas && cell.outletTugas !== '-' ? ` @ ${cell.outletTugas}` : ''} • Klik untuk ubah posisi`}
+                                      title={bkpRichTooltip}
                                       className="no-print text-[8px] font-bold px-1 py-0 rounded border leading-tight whitespace-nowrap shrink-0 cursor-pointer bg-indigo-100 text-indigo-800 border-indigo-300 hover:ring-1 hover:ring-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                                     >
                                       {bkpDisplay}
@@ -1515,6 +1604,42 @@ export default function TabelAnalisaKehadiran({
                       >
                         {emp.ringkasan.totalMenitTelat}m
                       </td>
+                      <td
+                        rowSpan={2}
+                        className="border border-slate-200 bg-purple-50/20 px-2 py-1.5 text-left align-middle min-w-[136px]"
+                      >
+                        {Array.isArray(emp.ringkasan.rincianBackup) && emp.ringkasan.rincianBackup.length > 0 ? (
+                          <div className="space-y-0.5 text-[10px] leading-tight font-mono tabular-nums">
+                            {emp.ringkasan.rincianBackup.map((rb) => {
+                              const pal = getOutletBadgePalette(rb.kode);
+                              return (
+                                <div
+                                  key={`${rb.outlet}-${rb.kode}`}
+                                  title={`${rb.outlet} (${rb.kode}): ${rb.hari} hari, ${Number(rb.unitHonor ?? 0).toFixed(2)} unit`}
+                                  className="flex items-center justify-between gap-1.5 whitespace-nowrap"
+                                >
+                                  <span className={`px-1 py-0 rounded border text-[9px] font-bold ${pal.chip}`}>
+                                    {rb.kode}
+                                  </span>
+                                  <span className="text-slate-700 font-semibold">
+                                    {rb.hari}h ({Number(rb.unitHonor ?? 0).toFixed(2)})
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            {emp.ringkasan.rincianBackup.length > 1 && (
+                              <div className="border-t border-purple-200/80 pt-0.5 flex items-center justify-between gap-1.5 font-bold text-purple-900 whitespace-nowrap">
+                                <span>Total</span>
+                                <span>
+                                  {emp.ringkasan.totalHariBackup ?? emp.ringkasan.backup ?? 0}h ({Number(emp.ringkasan.totalUnitHonor ?? 0).toFixed(2)})
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 text-xs">-</span>
+                        )}
+                      </td>
                     </tr>
 
                     {/* ROW 2: PULANG */}
@@ -1621,6 +1746,11 @@ export default function TabelAnalisaKehadiran({
                 <td className="border border-slate-200 px-2 py-2 text-right font-mono tabular-nums text-orange-700 whitespace-nowrap">
                   {matrixData.grandTotal.totalMenitTelat}m
                 </td>
+                <td className="border border-slate-200 bg-purple-50/60 px-2 py-2 text-left font-mono tabular-nums text-[11px] font-bold text-purple-900 whitespace-nowrap">
+                  {(matrixData.grandTotal.totalHariBackup ?? matrixData.grandTotal.backup ?? 0) > 0
+                    ? `Total: ${matrixData.grandTotal.totalHariBackup ?? matrixData.grandTotal.backup ?? 0}h (${Number(matrixData.grandTotal.totalUnitHonor ?? 0).toFixed(2)})`
+                    : '-'}
+                </td>
               </tr>
             </tfoot>
           </table>
@@ -1649,10 +1779,10 @@ export default function TabelAnalisaKehadiran({
           <span className="px-1.5 py-0.5 rounded border bg-slate-200 text-slate-700 border-slate-300 font-bold text-[10px]">LIB</span> Libur
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px] whitespace-nowrap">BKP / BKP I / II</span> Admin Backup (otomatis berromawi sesuai jam datang jika ≥2 backup; hanya aktif jika Admin Asli tidak hadir)
+          <span className="px-1.5 py-0.5 rounded border bg-purple-100 text-purple-800 border-purple-300 font-bold text-[10px] whitespace-nowrap">JC-BKP / JC-BKP I / II</span> Admin Backup dengan kode 2-huruf outlet & warna per cabang (otomatis berromawi jika ≥2 backup; hanya aktif jika Admin Asli tidak hadir)
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (jika Admin Asli outlet tujuan tidak hadir)
+          <span className="px-1.5 py-0.5 rounded border bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-[10px]">ROT</span> Rotasi Outlet (lencana terpisah, tidak masuk rincian BKP)
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-3 h-3 rounded bg-gray-200 border border-slate-300 inline-block" /> Minggu (M)

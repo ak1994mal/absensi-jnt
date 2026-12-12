@@ -6975,6 +6975,16 @@ function getLaporanBulanan(bulan, ownerToken) {
   const outletMap = {};
   const hadirDates = {};
   const absIzinByEmpDate = {};
+  const presenceByEmpDate = {};
+  const inferredMetaByEmp = {};
+  const observedOutlets = {};
+
+  getOutlets().forEach(function(o) {
+    if (o && o.nama) observedOutlets[o.nama] = true;
+  });
+  penempatanRows.forEach(function(p) {
+    if (p && p.outlet && p.outlet !== "-") observedOutlets[p.outlet] = true;
+  });
 
   function ensureEmployeeBucket(namaDisplay, posisiDisplay) {
     const empKey = normalizeTextKey(namaDisplay);
@@ -6989,7 +6999,11 @@ function getLaporanBulanan(bulan, ownerToken) {
         jumlahIzin: 0,
         jumlahSakit: 0,
         jumlahAlpa: 0,
-        jumlahLibur: 0
+        jumlahLibur: 0,
+        jumlahBackup: 0,
+        totalHariBackup: 0,
+        totalUnitHonor: 0,
+        rincianBackup: []
       };
     } else if ((!summaryMap[empKey].posisi || summaryMap[empKey].posisi === "-") && posisiDisplay) {
       summaryMap[empKey].posisi = posisiDisplay;
@@ -7011,6 +7025,8 @@ function getLaporanBulanan(bulan, ownerToken) {
         jumlahIzin: 0,
         jumlahSakit: 0,
         jumlahAlpa: 0,
+        jumlahBackup: 0,
+        totalUnitHonor: 0,
         pegawai: {}
       };
     }
@@ -7031,7 +7047,11 @@ function getLaporanBulanan(bulan, ownerToken) {
     const empKey = normalizeTextKey(nama);
     const posisi = String(values[i][2] || "-").trim();
     let outlet = String(values[i][3] || "").trim();
+    if (!inferredMetaByEmp[empKey]) {
+      inferredMetaByEmp[empKey] = { posisi: posisi, outlet: outlet };
+    }
     const jamDatangVal = parseSheetTime(displayValues[i] && displayValues[i][4] !== "-" ? displayValues[i][4] : values[i][4]);
+    const jamPulangVal = parseSheetTime(displayValues[i] && displayValues[i][5] !== "-" ? displayValues[i][5] : values[i][5]);
 
     if (rowSts === "IZIN") {
       const empTglKey = empKey + "|" + tgl;
@@ -7053,7 +7073,22 @@ function getLaporanBulanan(bulan, ownerToken) {
       const pl = penempatanRows.find(function(p) { return p.status === "AKTIF" && normalizeTextKey(p.nama) === empKey; });
       if (pl && pl.outlet) outlet = pl.outlet;
     }
+    if (outlet && outlet !== "-") observedOutlets[outlet] = true;
     const outBucket = ensureOutletBucket(outlet);
+
+    const empTglKey = empKey + "|" + tgl;
+    if (!presenceByEmpDate[empTglKey]) {
+      presenceByEmpDate[empTglKey] = {
+        rowIndex: i + 1,
+        nama: nama,
+        posisi: posisi,
+        outlet: outlet,
+        jamDatang: jamDatangVal,
+        jamPulang: jamPulangVal || "-",
+        totalJam: String(values[i][6] || "-"),
+        statusMasuk: rowSts
+      };
+    }
 
     const isTelat = (rowSts === "TELAT");
     const totJam = values[i][6];
@@ -7072,7 +7107,7 @@ function getLaporanBulanan(bulan, ownerToken) {
       }
     }
 
-    hadirDates[empKey + "|" + tgl] = true;
+    hadirDates[empTglKey] = true;
     sts.jumlahMasuk += 1;
     if (isTelat) sts.jumlahTelat += 1;
     sts.totalMenitKerja += menit;
@@ -7091,7 +7126,9 @@ function getLaporanBulanan(bulan, ownerToken) {
           jumlahMasuk: 0,
           totalMenitKerja: 0,
           jumlahJamLembur: 0,
-          jumlahTelat: 0
+          jumlahTelat: 0,
+          jumlahBackup: 0,
+          totalUnitHonor: 0
         };
       }
       const pStats = outBucket.pegawai[empKey];
@@ -7152,11 +7189,71 @@ function getLaporanBulanan(bulan, ownerToken) {
       if (outBucket) outBucket.jumlahIzin += 1;
     }
   });
-  
+
+  // 4. Atribusi Backup (eksklusivitas Admin Asli + jenjang BKP + 1/n unit honor + rincianBackup per outlet)
+  const arrivalLookup = buildArrivalTargetLookup(ss);
+  const activeEmployees = getActiveEmployeesSafe(ss);
+  const empMetaByKey = {};
+  activeEmployees.forEach(function(emp) {
+    const ek = normalizeTextKey(emp.nama);
+    const activePen = penempatanRows.find(function(p) {
+      return p.status === "AKTIF" && employeeMatches(p.idPegawai, p.nama, emp);
+    });
+    const inf = inferredMetaByEmp[ek] || {};
+    empMetaByKey[ek] = {
+      posisi: (activePen && activePen.posisi) ? activePen.posisi : (inf.posisi || "-"),
+      outlet: (activePen && activePen.outlet) ? activePen.outlet : (inf.outlet || "-")
+    };
+  });
+  Object.keys(inferredMetaByEmp).forEach(function(ek) {
+    if (!empMetaByKey[ek]) {
+      const activePen = penempatanRows.find(function(p) {
+        return p.status === "AKTIF" && normalizeTextKey(p.nama) === ek;
+      });
+      empMetaByKey[ek] = {
+        posisi: (activePen && activePen.posisi) ? activePen.posisi : (inferredMetaByEmp[ek].posisi || "-"),
+        outlet: (activePen && activePen.outlet) ? activePen.outlet : (inferredMetaByEmp[ek].outlet || "-")
+      };
+    }
+  });
+
+  const outletCodeMap = buildOutletCodeMap(Object.keys(observedOutlets));
+  const backupAttr = computeBackupAttribution(presenceByEmpDate, empMetaByKey, inferredMetaByEmp, arrivalLookup, outletCodeMap);
+  const bkpCellsByEmp = {};
+  Object.keys(backupAttr.assignByEmpDate).forEach(function(empTglKey) {
+    const sepIdx = empTglKey.lastIndexOf("|");
+    if (sepIdx === -1) return;
+    const ek = empTglKey.slice(0, sepIdx);
+    const item = backupAttr.assignByEmpDate[empTglKey];
+    if (!item || item.backupKode !== "BKP") return;
+
+    if (!bkpCellsByEmp[ek]) bkpCellsByEmp[ek] = [];
+    bkpCellsByEmp[ek].push({
+      backupKode: item.backupKode,
+      outletTugas: item.outletTugas,
+      unitHonor: item.unitHonor
+    });
+
+    const targetOutBucket = ensureOutletBucket(item.outletTugas);
+    if (targetOutBucket) {
+      targetOutBucket.jumlahBackup += 1;
+      targetOutBucket.totalUnitHonor = Number((targetOutBucket.totalUnitHonor + (item.unitHonor || 0)).toFixed(2));
+      if (targetOutBucket.pegawai[ek]) {
+        targetOutBucket.pegawai[ek].jumlahBackup = (targetOutBucket.pegawai[ek].jumlahBackup || 0) + 1;
+        targetOutBucket.pegawai[ek].totalUnitHonor = Number(((targetOutBucket.pegawai[ek].totalUnitHonor || 0) + (item.unitHonor || 0)).toFixed(2));
+      }
+    }
+  });
+
   const hasil = [];
   for (let key in summaryMap) {
     const sts = summaryMap[key];
     sts.totalJamKerja = Math.floor(sts.totalMenitKerja / 60) + "j " + (sts.totalMenitKerja % 60) + "m";
+    const bkpSum = buildBackupSummary(bkpCellsByEmp[key] || [], outletCodeMap);
+    sts.jumlahBackup = bkpSum.totalHari;
+    sts.totalHariBackup = bkpSum.totalHari;
+    sts.totalUnitHonor = bkpSum.totalUnitHonor;
+    sts.rincianBackup = bkpSum.items;
     hasil.push(sts);
   }
   
@@ -7164,6 +7261,7 @@ function getLaporanBulanan(bulan, ownerToken) {
   for (let key in outletMap) {
     const out = outletMap[key];
     out.totalJamKerja = Math.floor(out.totalMenitKerja / 60) + "j " + (out.totalMenitKerja % 60) + "m";
+    out.outletKode = lookupOutletCode(outletCodeMap, out.outlet);
     
     const pegList = [];
     for (let pKey in out.pegawai) {
@@ -8387,6 +8485,283 @@ function resolveMatrixCellAssignment(lookup, tanggalDmy, empNama, empPosisiDefau
   };
 }
 
+function extractOutletSignificantWords(outletName) {
+  const raw = String(outletName || "").trim();
+  if (!raw || raw === "-") return [];
+  return raw
+    .replace(/\bYZ_/gi, " ")
+    .replace(/\bMDP\b/gi, " ")
+    .split(/[^a-zA-Z0-9]+/)
+    .map(function(w) { return w.trim().toUpperCase(); })
+    .filter(function(w) { return w && w !== "YZ" && w !== "MDP"; });
+}
+
+function getOutletAbbreviationBase(outletName) {
+  const words = extractOutletSignificantWords(outletName);
+  if (words.length >= 2) {
+    return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+  }
+  if (words.length === 1) {
+    const w = words[0];
+    if (w.length >= 2) return w.slice(0, 2).toUpperCase();
+    return (w + "X").slice(0, 2).toUpperCase();
+  }
+  const fallback = String(outletName || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (fallback.length >= 2) return fallback.slice(0, 2);
+  return fallback ? (fallback + "X").slice(0, 2) : "OT";
+}
+
+function buildOutletCodeMap(outletNames) {
+  const uniqueByNorm = {};
+  (outletNames || []).forEach(function(name) {
+    const clean = String(name || "").trim();
+    if (!clean || clean === "-") return;
+    const nk = normalizeOutletKey(clean);
+    if (!nk) return;
+    if (!uniqueByNorm[nk]) {
+      uniqueByNorm[nk] = clean;
+    }
+  });
+
+  const sortedNormKeys = Object.keys(uniqueByNorm).sort();
+  const usedCodes = {};
+  const mapByNorm = {};
+  const mapByName = {};
+
+  sortedNormKeys.forEach(function(nk) {
+    const cleanName = uniqueByNorm[nk];
+    const base = getOutletAbbreviationBase(cleanName);
+    let finalCode = base;
+
+    if (usedCodes[finalCode]) {
+      const words = extractOutletSignificantWords(cleanName);
+      const candidates = [];
+      if (words.length >= 3 && words[2]) {
+        candidates.push(base + words[2].charAt(0));
+      }
+      if (words.length >= 2 && words[1] && words[1].length >= 2) {
+        candidates.push(base + words[1].charAt(1));
+      }
+      if (words.length >= 1 && words[0] && words[0].length >= 2) {
+        candidates.push(base + words[0].charAt(1));
+      }
+      for (let wi = 0; wi < words.length; wi++) {
+        for (let ci = 1; ci < words[wi].length; ci++) {
+          candidates.push(base + words[wi].charAt(ci));
+        }
+      }
+      let picked = "";
+      for (let k = 0; k < candidates.length; k++) {
+        const cand = candidates[k].toUpperCase();
+        if (cand && !usedCodes[cand]) {
+          picked = cand;
+          break;
+        }
+      }
+      if (!picked) {
+        let num = 2;
+        while (usedCodes[base + String(num)]) num++;
+        picked = base + String(num);
+      }
+      finalCode = picked;
+    }
+
+    usedCodes[finalCode] = true;
+    mapByNorm[nk] = finalCode;
+    mapByName[cleanName] = finalCode;
+  });
+
+  (outletNames || []).forEach(function(name) {
+    const clean = String(name || "").trim();
+    const nk = normalizeOutletKey(clean);
+    if (clean && nk && mapByNorm[nk]) {
+      mapByName[clean] = mapByNorm[nk];
+    }
+  });
+
+  return { byName: mapByName, byNorm: mapByNorm };
+}
+
+function lookupOutletCode(outletCodeMap, outletName) {
+  const clean = String(outletName || "").trim();
+  if (!clean || clean === "-") return "";
+  if (outletCodeMap) {
+    if (outletCodeMap.byName && outletCodeMap.byName[clean]) return outletCodeMap.byName[clean];
+    const nk = normalizeOutletKey(clean);
+    if (nk && outletCodeMap.byNorm && outletCodeMap.byNorm[nk]) return outletCodeMap.byNorm[nk];
+    if (outletCodeMap[clean]) return outletCodeMap[clean];
+  }
+  return getOutletAbbreviationBase(clean);
+}
+
+function buildBackupSummary(cells, outletCodeMap) {
+  const grouped = {};
+  let totalHari = 0;
+  let totalUnitHonor = 0;
+
+  (cells || []).forEach(function(c) {
+    if (!c || c.backupKode !== "BKP") return;
+    const rawOutlet = (c.outletTugas && c.outletTugas !== "-") ? String(c.outletTugas).trim() : "-";
+    const outKey = normalizeOutletKey(rawOutlet) || "__unknown__";
+    const kode = c.outletKode || lookupOutletCode(outletCodeMap, rawOutlet) || "BKP";
+    if (!grouped[outKey]) {
+      grouped[outKey] = {
+        outlet: rawOutlet,
+        kode: kode,
+        hari: 0,
+        unitHonor: 0
+      };
+    }
+    const uh = Number(c.unitHonor || 0);
+    grouped[outKey].hari += 1;
+    grouped[outKey].unitHonor = Number((grouped[outKey].unitHonor + uh).toFixed(2));
+    totalHari += 1;
+    totalUnitHonor = Number((totalUnitHonor + uh).toFixed(2));
+  });
+
+  const items = Object.keys(grouped).map(function(k) {
+    return grouped[k];
+  });
+  items.sort(function(a, b) {
+    if (b.unitHonor !== a.unitHonor) return b.unitHonor - a.unitHonor;
+    return String(a.outlet).localeCompare(String(b.outlet));
+  });
+
+  return {
+    items: items,
+    totalHari: totalHari,
+    totalUnitHonor: totalUnitHonor
+  };
+}
+
+function computeBackupAttribution(presenceByEmpDate, empMetaByKey, inferredMetaByEmp, arrivalLookup, outletCodeMap) {
+  // Langkah A: Pre-Scan kehadiran Admin Asli ("Admin" murni, bukan "Admin (Backup)")
+  const realAdminPresenceMap = {};
+  Object.keys(presenceByEmpDate).forEach(function(key) {
+    const pres = presenceByEmpDate[key];
+    if (!pres || !isValidHHMM(pres.jamDatang)) return;
+    const sepIdx = key.lastIndexOf("|");
+    if (sepIdx === -1) return;
+    const ek = key.slice(0, sepIdx);
+    const tgl = key.slice(sepIdx + 1);
+    if (!ek || !tgl) return;
+
+    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
+    const basePos = meta.posisi && meta.posisi !== "-" ? meta.posisi : pres.posisi;
+    const effPresPos = pres.posisi && pres.posisi !== "-" ? pres.posisi : basePos;
+    if (normalizeTextKey(basePos) !== "admin" || normalizeTextKey(effPresPos) !== "admin") return;
+
+    const snaps = (arrivalLookup.snapByDateAndName && arrivalLookup.snapByDateAndName[tgl + "|" + ek]) || [];
+    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : (meta.outlet || "");
+    const normOut = normalizeOutletKey(effOut);
+    const cleanJd = parseSheetTime(pres.jamDatang);
+    const matchedSnap = snaps.find(function(s) {
+      return (!normOut || normalizeOutletKey(s.outlet) === normOut) && (!isValidHHMM(cleanJd) || s.waktuDatang === cleanJd);
+    }) || snaps[0];
+    if (matchedSnap && (matchedSnap.jenisPenugasan === "BACKUP" || matchedSnap.jenisPenugasan === "PENGGANTI" || matchedSnap.jenisPenugasan === "ROTASI")) {
+      return;
+    }
+
+    if (normOut) {
+      realAdminPresenceMap[normOut + "|" + tgl] = true;
+    }
+  });
+
+  // Langkah B & C: Resolusi assignment & pengelompokan BKP (BKP tunggal, BKP I/II/III bila >= 2)
+  const resolvedRawByEmpDate = {};
+  const bkpCandidatesByOutletDate = {};
+  Object.keys(presenceByEmpDate).forEach(function(key) {
+    const pres = presenceByEmpDate[key];
+    if (!pres || !isValidHHMM(pres.jamDatang)) return;
+    const sepIdx = key.lastIndexOf("|");
+    if (sepIdx === -1) return;
+    const ek = key.slice(0, sepIdx);
+    const tgl = key.slice(sepIdx + 1);
+    if (!ek || !tgl) return;
+
+    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
+    const empPosDef = meta.posisi || "-";
+    const empOutDef = meta.outlet || "-";
+    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : empOutDef;
+    const hasRealAdmin = !!realAdminPresenceMap[normalizeOutletKey(effOut) + "|" + tgl];
+    const assignInfo = resolveMatrixCellAssignment(arrivalLookup, tgl, pres.nama, empPosDef, empOutDef, pres, hasRealAdmin);
+    resolvedRawByEmpDate[key] = assignInfo;
+
+    if (assignInfo.backupKode !== "BKP") return;
+
+    const targetOutKey = normalizeOutletKey(assignInfo.outletTugas && assignInfo.outletTugas !== "-" ? assignInfo.outletTugas : effOut);
+    const groupKey = targetOutKey + "|" + tgl;
+    if (!bkpCandidatesByOutletDate[groupKey]) {
+      bkpCandidatesByOutletDate[groupKey] = [];
+    }
+    bkpCandidatesByOutletDate[groupKey].push({
+      empDateKey: key,
+      empKey: ek,
+      minutes: timeStrToMinutes(pres.jamDatang)
+    });
+  });
+
+  const bkpRankByEmpDate = {};
+  Object.keys(bkpCandidatesByOutletDate).forEach(function(groupKey) {
+    const list = bkpCandidatesByOutletDate[groupKey];
+    list.sort(function(a, b) {
+      if (a.minutes !== b.minutes) return a.minutes - b.minutes;
+      return a.empKey < b.empKey ? -1 : (a.empKey > b.empKey ? 1 : 0);
+    });
+    const groupSize = list.length || 1;
+    const isMultiBackup = groupSize >= 2;
+    const unitHonor = Number((1 / groupSize).toFixed(2));
+    for (let i = 0; i < list.length; i++) {
+      const roman = isMultiBackup ? toRomanNumeral(i + 1) : "";
+      bkpRankByEmpDate[list[i].empDateKey] = {
+        order: i + 1,
+        roman: roman,
+        label: isMultiBackup ? ("BKP " + roman) : "BKP",
+        unitHonor: unitHonor,
+        divider: groupSize
+      };
+    }
+  });
+
+  const assignByEmpDate = {};
+  Object.keys(resolvedRawByEmpDate).forEach(function(key) {
+    const assignInfo = resolvedRawByEmpDate[key];
+    const pres = presenceByEmpDate[key];
+    const targetOut = (assignInfo.outletTugas && assignInfo.outletTugas !== "-")
+      ? assignInfo.outletTugas
+      : (pres && pres.outlet ? pres.outlet : "-");
+    const outletKode = assignInfo.backupKode ? lookupOutletCode(outletCodeMap, targetOut) : "";
+    const bkpRank = assignInfo.backupKode === "BKP" ? bkpRankByEmpDate[key] : null;
+    const baseBkpLabel = assignInfo.backupKode === "BKP"
+      ? (bkpRank ? bkpRank.label : "BKP")
+      : (assignInfo.backupKode || "");
+    const backupLabel = assignInfo.backupKode === "BKP"
+      ? (outletKode ? (outletKode + "-" + baseBkpLabel) : baseBkpLabel)
+      : (assignInfo.backupKode || "");
+    const unitHonor = assignInfo.backupKode === "BKP" ? (bkpRank ? bkpRank.unitHonor : 1) : 0;
+    const divider = assignInfo.backupKode === "BKP" ? (bkpRank ? bkpRank.divider : 1) : 0;
+
+    assignByEmpDate[key] = {
+      assignInfo: assignInfo,
+      bkpRank: bkpRank,
+      backupKode: assignInfo.backupKode,
+      backupLabel: backupLabel,
+      outletKode: outletKode,
+      outletTugas: targetOut,
+      posisiTugas: assignInfo.posisiTugas,
+      jenisPenugasan: assignInfo.jenisPenugasan,
+      unitHonor: unitHonor,
+      divider: divider
+    };
+  });
+
+  return {
+    realAdminPresenceMap: realAdminPresenceMap,
+    bkpRankByEmpDate: bkpRankByEmpDate,
+    assignByEmpDate: assignByEmpDate
+  };
+}
+
 function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi) {
   const dayHeaders = buildMatrixDayHeaders(bulan, tahun);
   const jumlahHari = dayHeaders.length;
@@ -8400,11 +8775,18 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
   const absDisplay = sheetAbs ? sheetAbs.getDataRange().getDisplayValues() : [];
   const arrivalLookup = buildArrivalTargetLookup(ss);
 
-  // Kumpulkan outlet & posisi aktif untuk filter UI
+  // Kumpulkan outlet & posisi aktif untuk filter UI + peta kode outlet deterministik
   const outletsSet = {};
+  const allKnownOutletsSet = {};
   const positionsSet = {};
   getOutlets().forEach(function(o) {
-    if (o && o.nama) outletsSet[o.nama] = true;
+    if (o && o.nama) {
+      outletsSet[o.nama] = true;
+      allKnownOutletsSet[o.nama] = true;
+    }
+  });
+  penempatanRows.forEach(function(p) {
+    if (p && p.outlet && p.outlet !== "-") allKnownOutletsSet[p.outlet] = true;
   });
   Object.keys(arrivalLookup.posisiJamMasukMap || {}).forEach(function(pk) {
     if (pk) positionsSet[pk.charAt(0).toUpperCase() + pk.slice(1)] = true;
@@ -8434,6 +8816,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     const empKey = normalizeTextKey(rNama);
     const rPosisi = String(absValues[i][2] || "").trim();
     const rOutlet = String(absValues[i][3] || "").trim();
+    if (rOutlet && rOutlet !== "-") allKnownOutletsSet[rOutlet] = true;
     if (!inferredMetaByEmp[empKey]) {
       inferredMetaByEmp[empKey] = { posisi: rPosisi, outlet: rOutlet };
     }
@@ -8500,91 +8883,8 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     };
   });
 
-  // Langkah A: Pre-Scan kehadiran Admin Asli ("Admin" murni, bukan "Admin (Backup)")
-  // Struktur: { "normalizedOutlet|tanggalDmy": true }
-  const realAdminPresenceMap = {};
-  Object.keys(presenceByEmpDate).forEach(function(key) {
-    const pres = presenceByEmpDate[key];
-    if (!pres || !isValidHHMM(pres.jamDatang)) return;
-    const sepIdx = key.lastIndexOf("|");
-    if (sepIdx === -1) return;
-    const ek = key.slice(0, sepIdx);
-    const tgl = key.slice(sepIdx + 1);
-    if (!ek || !tgl) return;
-
-    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
-    const basePos = meta.posisi && meta.posisi !== "-" ? meta.posisi : pres.posisi;
-    const effPresPos = pres.posisi && pres.posisi !== "-" ? pres.posisi : basePos;
-    if (normalizeTextKey(basePos) !== "admin" || normalizeTextKey(effPresPos) !== "admin") return;
-
-    const snaps = (arrivalLookup.snapByDateAndName && arrivalLookup.snapByDateAndName[tgl + "|" + ek]) || [];
-    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : (meta.outlet || "");
-    const normOut = normalizeOutletKey(effOut);
-    const cleanJd = parseSheetTime(pres.jamDatang);
-    const matchedSnap = snaps.find(function(s) {
-      return (!normOut || normalizeOutletKey(s.outlet) === normOut) && (!isValidHHMM(cleanJd) || s.waktuDatang === cleanJd);
-    }) || snaps[0];
-    if (matchedSnap && (matchedSnap.jenisPenugasan === "BACKUP" || matchedSnap.jenisPenugasan === "PENGGANTI" || matchedSnap.jenisPenugasan === "ROTASI")) {
-      return;
-    }
-
-    if (normOut) {
-      realAdminPresenceMap[normOut + "|" + tgl] = true;
-    }
-  });
-
-  // Langkah C: Pengelompokan & penjenjangan BKP (BKP I, BKP II, BKP III) berdasarkan jam datang paling awal
-  const bkpCandidatesByOutletDate = {};
-  Object.keys(presenceByEmpDate).forEach(function(key) {
-    const pres = presenceByEmpDate[key];
-    if (!pres || !isValidHHMM(pres.jamDatang)) return;
-    const sepIdx = key.lastIndexOf("|");
-    if (sepIdx === -1) return;
-    const ek = key.slice(0, sepIdx);
-    const tgl = key.slice(sepIdx + 1);
-    if (!ek || !tgl) return;
-
-    const meta = empMetaByKey[ek] || inferredMetaByEmp[ek] || {};
-    const empPosDef = meta.posisi || "-";
-    const empOutDef = meta.outlet || "-";
-    const effOut = pres.outlet && pres.outlet !== "-" ? pres.outlet : empOutDef;
-    const hasRealAdmin = !!realAdminPresenceMap[normalizeOutletKey(effOut) + "|" + tgl];
-    const assignInfo = resolveMatrixCellAssignment(arrivalLookup, tgl, pres.nama, empPosDef, empOutDef, pres, hasRealAdmin);
-    if (assignInfo.backupKode !== "BKP") return;
-
-    const targetOutKey = normalizeOutletKey(assignInfo.outletTugas && assignInfo.outletTugas !== "-" ? assignInfo.outletTugas : effOut);
-    const groupKey = targetOutKey + "|" + tgl;
-    if (!bkpCandidatesByOutletDate[groupKey]) {
-      bkpCandidatesByOutletDate[groupKey] = [];
-    }
-    bkpCandidatesByOutletDate[groupKey].push({
-      empDateKey: key,
-      empKey: ek,
-      minutes: timeStrToMinutes(pres.jamDatang)
-    });
-  });
-
-  const bkpRankByEmpDate = {};
-  Object.keys(bkpCandidatesByOutletDate).forEach(function(groupKey) {
-    const list = bkpCandidatesByOutletDate[groupKey];
-    list.sort(function(a, b) {
-      if (a.minutes !== b.minutes) return a.minutes - b.minutes;
-      return a.empKey < b.empKey ? -1 : (a.empKey > b.empKey ? 1 : 0);
-    });
-    const groupSize = list.length || 1;
-    const isMultiBackup = groupSize >= 2;
-    const unitHonor = Number((1 / groupSize).toFixed(2));
-    for (let i = 0; i < list.length; i++) {
-      const roman = isMultiBackup ? toRomanNumeral(i + 1) : "";
-      bkpRankByEmpDate[list[i].empDateKey] = {
-        order: i + 1,
-        roman: roman,
-        label: isMultiBackup ? ("BKP " + roman) : "BKP",
-        unitHonor: unitHonor,
-        divider: groupSize
-      };
-    }
-  });
+  const outletCodeMap = buildOutletCodeMap(Object.keys(allKnownOutletsSet));
+  const backupAttr = computeBackupAttribution(presenceByEmpDate, empMetaByKey, inferredMetaByEmp, arrivalLookup, outletCodeMap);
 
   const monthNames = [
     "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -8600,6 +8900,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     alpa: 0,
     libur: 0,
     backup: 0,
+    totalHariBackup: 0,
     totalUnitHonor: 0,
     totalMenitKerja: 0,
     totalJamKerja: "0j 0m",
@@ -8634,7 +8935,9 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       alpa: 0,
       libur: 0,
       backup: 0,
+      totalHariBackup: 0,
       totalUnitHonor: 0,
+      rincianBackup: [],
       totalMenitKerja: 0,
       totalJamKerja: "0j 0m",
       totalLembur: 0,
@@ -8654,19 +8957,13 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         const targetInfo = resolveRowArrivalTargetFromLookup(arrivalLookup, hdr.tanggalDmy, emp.nama, effOutlet, effPosisi, pres.jamDatang);
         const arrivalInfo = computeArrivalStatusDetail(pres.jamDatang, targetInfo.jamMasukTarget, pres.statusMasuk, targetInfo.isHoursActive);
 
-        // Deteksi penugasan BACKUP / ROTASI hanya setelah pegawai absen masuk & patuhi aturan eksklusivitas Admin Asli
-        const hasRealAdmin = !!realAdminPresenceMap[normalizeOutletKey(effOutlet) + "|" + hdr.tanggalDmy];
-        const assignInfo = resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres, hasRealAdmin);
-        const bkpRank = assignInfo.backupKode === "BKP" ? bkpRankByEmpDate[key] : null;
-        const backupLabel = assignInfo.backupKode === "BKP"
-          ? (bkpRank ? bkpRank.label : "BKP")
-          : (assignInfo.backupKode || "");
-        const cellUnitHonor = assignInfo.backupKode === "BKP"
-          ? (bkpRank ? bkpRank.unitHonor : 1)
-          : 0;
-        const cellDivider = assignInfo.backupKode === "BKP"
-          ? (bkpRank ? bkpRank.divider : 1)
-          : 0;
+        const attr = backupAttr.assignByEmpDate[key];
+        const assignInfo = attr ? attr.assignInfo : resolveMatrixCellAssignment(arrivalLookup, hdr.tanggalDmy, emp.nama, empPosisi, empOutlet, pres, !!backupAttr.realAdminPresenceMap[normalizeOutletKey(effOutlet) + "|" + hdr.tanggalDmy]);
+        const bkpRank = attr ? attr.bkpRank : null;
+        const backupLabel = attr ? attr.backupLabel : (assignInfo.backupKode || "");
+        const cellOutletKode = attr ? attr.outletKode : "";
+        const cellUnitHonor = attr ? attr.unitHonor : 0;
+        const cellDivider = attr ? attr.divider : 0;
 
         const isTelat = pres.statusMasuk === "TELAT";
         const statusKode = isTelat ? "T" : "H";
@@ -8676,9 +8973,6 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
         ringkasan.hadir += 1;
         if (isTelat) ringkasan.terlambat += 1;
         if (assignInfo.backupKode) ringkasan.backup += 1;
-        if (cellUnitHonor > 0) {
-          ringkasan.totalUnitHonor = Number((ringkasan.totalUnitHonor + cellUnitHonor).toFixed(2));
-        }
         ringkasan.totalMenitKerja += work.menit;
         ringkasan.totalLembur += work.lembur;
         ringkasan.totalMenitTelat += menitTelat;
@@ -8707,6 +9001,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
           jenisPenugasan: assignInfo.jenisPenugasan,
           backupKode: assignInfo.backupKode,
           backupLabel: backupLabel,
+          outletKode: cellOutletKode,
           unitHonor: cellUnitHonor,
           backupDivider: cellDivider,
           posisiTugas: assignInfo.posisiTugas,
@@ -8781,6 +9076,10 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
       }
     }
 
+    const backupSum = buildBackupSummary(cells, outletCodeMap);
+    ringkasan.rincianBackup = backupSum.items;
+    ringkasan.totalHariBackup = backupSum.totalHari;
+    ringkasan.totalUnitHonor = backupSum.totalUnitHonor;
     ringkasan.totalJamKerja = Math.floor(ringkasan.totalMenitKerja / 60) + "j " + (ringkasan.totalMenitKerja % 60) + "m";
 
     grandTotal.hadir += ringkasan.hadir;
@@ -8790,6 +9089,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     grandTotal.alpa += ringkasan.alpa;
     grandTotal.libur += ringkasan.libur;
     grandTotal.backup += ringkasan.backup;
+    grandTotal.totalHariBackup += ringkasan.totalHariBackup;
     grandTotal.totalUnitHonor = Number((grandTotal.totalUnitHonor + (ringkasan.totalUnitHonor || 0)).toFixed(2));
     grandTotal.totalMenitKerja += ringkasan.totalMenitKerja;
     grandTotal.totalLembur += ringkasan.totalLembur;
@@ -8818,6 +9118,7 @@ function computeMatrixForEmployees(ss, bulan, tahun, filterOutlet, filterPosisi)
     dayHeaders: dayHeaders,
     pegawai: pegawaiResult,
     grandTotal: grandTotal,
+    outletCodeMap: outletCodeMap.byName,
     filterOptions: {
       outlets: Object.keys(outletsSet).filter(function(x) { return x && x !== "-"; }).sort(),
       positions: Object.keys(positionsSet).filter(function(x) { return x && x !== "-"; }).sort()
@@ -9325,21 +9626,31 @@ function exportLaporanBulananPDF(data, ownerToken) {
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + h.day + "</th>";
   });
-  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>Honor</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
+  html += "<th rowspan='2'>H</th><th rowspan='2'>T</th><th rowspan='2'>S</th><th rowspan='2'>I</th><th rowspan='2'>A</th><th rowspan='2'>LIB</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>Honor</th><th rowspan='2' style='background:#f3e8ff;color:#6b21a8;'>BKP (unit)</th><th rowspan='2'>Jam</th><th rowspan='2'>Lembur</th><th rowspan='2'>Telat(m)</th></tr><tr>";
   matrix.dayHeaders.forEach(function(h) {
     html += "<th" + (h.isSunday ? " style='background:#e5e7eb;'" : "") + ">" + escapeHtmlBasic(h.hariSingkat) + "</th>";
   });
   html += "</tr></thead><tbody>";
 
   matrix.pegawai.forEach(function(p, idx) {
-    html += "<tr><td rowspan='2'>" + (idx + 1) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.nama) + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.posisi) + "</td><td>Masuk</td>";
+    const rincianList = (p.ringkasan && Array.isArray(p.ringkasan.rincianBackup)) ? p.ringkasan.rincianBackup : [];
+    const rincianPdfText = rincianList.length > 0
+      ? rincianList.map(function(rb) { return rb.kode + ":" + rb.hari + "h(" + Number(rb.unitHonor || 0).toFixed(2) + ")"; }).join(" | ")
+      : "";
+    const totalHariBkp = (p.ringkasan && p.ringkasan.totalHariBackup !== undefined) ? p.ringkasan.totalHariBackup : (p.ringkasan.backup || 0);
+    const totalHonorBkp = Number((p.ringkasan && p.ringkasan.totalUnitHonor) || 0).toFixed(2);
+    const bkpUnitCell = totalHariBkp > 0
+      ? ("<strong>" + totalHariBkp + "h (" + totalHonorBkp + ")</strong>" + (rincianPdfText ? ("<div style='font-size:7px;color:#581c87;margin-top:1px;'>" + escapeHtmlBasic(rincianPdfText) + "</div>") : ""))
+      : "-";
+
+    html += "<tr><td rowspan='2'>" + (idx + 1) + "</td><td rowspan='2' class='left'><strong>" + escapeHtmlBasic(p.nama) + "</strong>" + (rincianPdfText ? ("<div style='font-size:7px;color:#6b21a8;'>" + escapeHtmlBasic(rincianPdfText) + "</div>") : "") + "</td><td rowspan='2' class='left'>" + escapeHtmlBasic(p.posisi) + "</td><td>Masuk</td>";
     p.cells.forEach(function(c) {
       const bkpTag = c.backupLabel || c.backupKode || "";
       const val = c.jamMasuk !== "-" ? (c.jamMasuk + (bkpTag ? (" [" + bkpTag + "]") : "")) : c.statusKode;
       const bg = c.backupKode && c.statusKode !== "T" ? " style='background:#faf5ff;'" : "";
       html += "<td" + bg + ">" + escapeHtmlBasic(val) + "</td>";
     });
-    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + (p.ringkasan.backup || 0) + "</td><td rowspan='2' style='text-align:right;font-weight:bold;color:#6b21a8;'>" + Number(p.ringkasan.totalUnitHonor || 0).toFixed(2) + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
+    html += "<td rowspan='2'>" + p.ringkasan.hadir + "</td><td rowspan='2'>" + p.ringkasan.terlambat + "</td><td rowspan='2'>" + p.ringkasan.sakit + "</td><td rowspan='2'>" + p.ringkasan.izin + "</td><td rowspan='2'>" + p.ringkasan.alpa + "</td><td rowspan='2'>" + p.ringkasan.libur + "</td><td rowspan='2'>" + (p.ringkasan.backup || 0) + "</td><td rowspan='2' style='text-align:right;font-weight:bold;color:#6b21a8;'>" + totalHonorBkp + "</td><td rowspan='2' style='background:#faf5ff;color:#6b21a8;'>" + bkpUnitCell + "</td><td rowspan='2'>" + escapeHtmlBasic(p.ringkasan.totalJamKerja) + "</td><td rowspan='2'>" + p.ringkasan.totalLembur + "j</td><td rowspan='2'>" + p.ringkasan.totalMenitTelat + "m</td></tr>";
     html += "<tr><td>Pulang</td>";
     p.cells.forEach(function(c) {
       html += "<td>" + escapeHtmlBasic(c.jamPulang) + "</td>";

@@ -289,6 +289,13 @@ export interface MatrixDayHeader {
   isSunday: boolean;
 }
 
+export interface BackupSummaryItem {
+  outlet: string;
+  kode: string;
+  hari: number;
+  unitHonor: number;
+}
+
 export interface MatrixCellItem {
   day: number;
   tanggalDmy: string;
@@ -301,6 +308,7 @@ export interface MatrixCellItem {
   jenisPenugasan?: JenisPenugasan | string;
   backupKode?: 'BKP' | 'ROT' | '';
   backupLabel?: string;
+  outletKode?: string;
   unitHonor?: number;
   backupDivider?: number;
   posisiTugas?: string;
@@ -317,7 +325,9 @@ export interface MatrixRingkasan {
   alpa: number;
   libur: number;
   backup?: number;
+  totalHariBackup?: number;
   totalUnitHonor?: number;
+  rincianBackup?: BackupSummaryItem[];
   totalMenitKerja: number;
   totalJamKerja: string;
   totalLembur: number;
@@ -362,6 +372,7 @@ export interface MatrixBulananData {
   dayHeaders: MatrixDayHeader[];
   pegawai: MatrixPegawaiRow[];
   grandTotal: MatrixRingkasan;
+  outletCodeMap?: Record<string, string>;
   filterOptions?: {
     outlets: string[];
     positions: string[];
@@ -372,7 +383,7 @@ export interface UpdateAbsensiMatriksPayload {
   idPegawai?: string;
   nama: string;
   tanggal: string;
-  field: 'masuk' | 'pulang' | 'status' | 'posisi';
+  field: 'masuk' | 'pulang' | 'status' | 'posisi' | 'clear_backup';
   value: string;
   alasan?: string;
   confirmRecalculate?: boolean;

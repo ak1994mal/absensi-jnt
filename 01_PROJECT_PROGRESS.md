@@ -9,9 +9,9 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 | Atribut | Keterangan |
 |---|---|
 | **Nama Aplikasi** | Aplikasi Absensi J&T (Internal Attendance System) |
-| **Versi Saat Ini** | `v2.13.2` (Hapus Label `BKP` & Penomoran Romawi Otomatis saat ≥2 Backup) |
-| **Terakhir Diperbarui** | 11 Desember 2026 |
-| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 118/118) |
+| **Versi Saat Ini** | `v2.13.3` (Backup Visual & Payroll Summary — Kode Outlet, Warna Cabang, & Rincian Backup) |
+| **Terakhir Diperbarui** | 12 Desember 2026 |
+| **Status Build** | ✅ Passing (`tsc --noEmit`, Vite Production Build, Lint, `node scripts/verify-kode-gs.mjs` 125/125) |
 | **Frontend Stack** | React 19, TypeScript, Tailwind CSS v4, Lucide React, Motion, Leaflet, Sonner, SheetJS (`xlsx`) |
 | **Backend & Storage**| Google Apps Script (GAS) Web App + Google Sheets Database (`Data_Absensi`, `DataPegawai`, `DataOutlet`, `DataPosisi`, `DataPenempatan`, `JadwalHarian`, `DataKetidakhadiran`, `SnapshotAbsensi`, `AbsenIzin`, `Settings`) + Google Drive API |
 | **Environment Target**| Web App (Mobile & Desktop Browser Responsive) |
@@ -134,6 +134,13 @@ Dokumen ini mencatat status pengembangan, daftar fitur, rencana roadmap, serta l
 ---
 
 ## 📝 5. Log Pembaruan (Changelog)
+
+### [v2.13.3] — 12 Desember 2026
+- **FEATURE & UX — Backup Visual & Payroll Summary (`Kode.gs`, `src/kodeGsSource.ts`, `src/types/attendance.ts`, `src/components/TabelAnalisaKehadiran.tsx`, `src/App.tsx`, `scripts/verify-kode-gs.mjs`):**
+  - **Kode Singkat Outlet Anti-Bentrok (`getOutletAbbreviationBase`, `buildOutletCodeMap`):** Membuang noise `YZ_`/`MDP`, membentuk inisial 2 huruf kapital deterministik per outlet, dan otomatis menambahkan huruf ke-3 (`PJ` → `PJA`/`PJB`) jika terjadi bentrok nama cabang.
+  - **Lencana Outlet Berwarna & Tooltip Kaya:** Lencana backup menampilkan format `<KODE>-BKP` (1 backup) atau `<KODE>-BKP I/II/III` (≥2 backup) dengan palet warna deterministik per cabang; `ROT` tetap lencana terpisah; tooltip sel backup menampilkan outlet lengkap + kode, tanggal, jam masuk–pulang, unit honor (`1/n`), label jenjang, dan hint ubah posisi.
+  - **Kolom `Rincian Backup` di Matriks, Laporan Bulanan, Excel & PDF (`buildBackupSummary`, `computeBackupAttribution`):** Menampilkan rincian `KODE: Xh (Y.YY)` pada Tabel Analisa (layar, cetak `@media print`, Excel `.xlsx`), Laporan Bulanan **Analisis Pegawai** (tabel desktop & kartu mobile), **Performa Cabang (Outlet)** (total hari & unit backup cabang + kolom kontribusi pegawai), serta kolom `BKP (unit)` & catatan 7px pada `exportLaporanBulananPDF`.
+  - **Verifikasi Otomatis (`scripts/verify-kode-gs.mjs`):** 125/125 skenario lolos (`BV-1`..`BV-7` mencakup kode outlet, anti-bentrok, agregasi `BKP` non-`ROT`, dan konsistensi `getLaporanBulanan` dengan matriks) dan sinkronisasi 100% `Kode.gs` === `src/kodeGsSource.ts`.
 
 ### [v2.13.2] — 11 Desember 2026
 - **FEATURE & UX — Penghapusan Label `BKP` & Romawi Otomatis Hanya Saat ≥2 Backup (`Kode.gs`, `src/kodeGsSource.ts`, `src/api.ts`, `src/components/TabelAnalisaKehadiran.tsx`):**
